@@ -114,6 +114,11 @@ public sealed class DocumentView : FrameworkElement
 
     private ContextMenu? _annotMenu;
 
+    // Fill & Sign placement and the annotation pinned from the Comments panel.
+    private SignatureProfile? _pendingSignature;
+    private int _pinnedAnnotPage = -1;
+    private int _pinnedAnnotIndex = -1;
+
     private readonly record struct ViewLocation(int Page, double X, double Y, double Zoom, ZoomMode Mode);
     private readonly List<ViewLocation> _backHistory = new();
     private readonly List<ViewLocation> _forwardHistory = new();
@@ -139,6 +144,7 @@ public sealed class DocumentView : FrameworkElement
         {
             if (_activeTool == value) return;
             _activeTool = value;
+            if (value != ToolKind.Signature) _pendingSignature = null;
             CancelInteraction();
             if (_session is not null) UpdateHover(new Point(-10000, -10000), _session);
             UpdateCursor();
@@ -151,6 +157,12 @@ public sealed class DocumentView : FrameworkElement
     public AnnotationColor FreeTextColor { get; set; } = AnnotationColor.InkBlue;
     public double FreeTextSize { get; set; } = 14;
     public string StampName { get; set; } = "Approved";
+    /// <summary>The saved signature/mark that the Signature tool will place on the next click or drag.</summary>
+    public SignatureProfile? PendingSignature
+    {
+        get => _pendingSignature;
+        set { _pendingSignature = value; InvalidateVisual(); }
+    }
     public float InkWidth { get; set; } = 2.0f;
     public double Zoom => _zoom;
     public ZoomMode ZoomMode => _zoomMode;
@@ -188,6 +200,7 @@ public sealed class DocumentView : FrameworkElement
     public event Action<int, PdfPoint>? NoteCreateRequested;
     public event Action<int, PdfRect>? FreeTextCreateRequested;
     public event Action<int, PdfRect>? StampCreateRequested;
+    public event Action<int, PdfRect>? SignatureCreateRequested;
     public event Action<int, int>? FreeTextActivated;
     public event Action<int, int, FormFieldInfo>? FormFieldActivated;
     public event Action<string>? ErrorOccurred;
@@ -203,6 +216,8 @@ public sealed class DocumentView : FrameworkElement
         _session = session;
         _backHistory.Clear();
         _forwardHistory.Clear();
+        _pinnedAnnotPage = -1;
+        _pinnedAnnotIndex = -1;
         ClearInteraction();
         HistoryChanged?.Invoke(this, EventArgs.Empty);
         ClearAllTiles();
@@ -414,6 +429,29 @@ public sealed class DocumentView : FrameworkElement
     {
         if (_selection is null) return;
         _selection = null;
+        InvalidateVisual();
+    }
+
+    /// <summary>Scrolls the canvas to an annotation and rings it so it stands out (used by the Comments panel).</summary>
+    public void FocusAnnotation(int page, int index)
+    {
+        if (_session is null) return;
+        page = Math.Clamp(page, 0, Math.Max(0, _session.PageCount - 1));
+        _pinnedAnnotPage = page;
+        _pinnedAnnotIndex = index;
+        NavigateToPage(page);
+        if (_session.TryGetAnnotations(page, out var list) && _scroll is not null)
+        {
+            var info = list.FirstOrDefault(a => a.Index == index);
+            if (info is not null)
+            {
+                double cx = info.Rect.X + info.Rect.Width / 2, cy = info.Rect.Y + info.Rect.Height / 2;
+                var doc = PagePointToDoc(page, cx, cy);
+                bool visible = doc.X >= _scroll.HorizontalOffset && doc.X <= _scroll.HorizontalOffset + _scroll.ViewportWidth
+                    && doc.Y >= _scroll.VerticalOffset && doc.Y <= _scroll.VerticalOffset + _scroll.ViewportHeight;
+                if (!visible) ScrollToPoint(page, cx, cy);
+            }
+        }
         InvalidateVisual();
     }
 
@@ -1233,13 +1271,46 @@ public sealed class DocumentView : FrameworkElement
             }
         }
 
-        // Typewriter / stamp placement preview.
+        // Typewriter / stamp / signature placement preview.
         if (_boxPage == page && _boxDragging)
         {
             var br = PdfRect.FromPoints(_boxStart.X, _boxStart.Y, _boxEnd.X, _boxEnd.Y);
             var d = ToDip(br);
             var pen = new Pen(Res("App.Accent", 0xFF2563EB), 1.4) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) };
             dc.DrawRoundedRectangle(Res("App.AccentSubtle", 0x242563EB), pen, d, 3, 3);
+            if (_boxTool == ToolKind.Signature && _pendingSignature is { } previewSig)
+            {
+                // Ghost preview of the signature fitted inside the dragged box.
+                var fit = SignatureGeometry.FitInside(previewSig.Aspect, br, 0.06);
+                var col = previewSig.Color;
+                var inkPen = MakeInkPen(Color.FromArgb(150, col.R, col.G, col.B),
+                    Math.Clamp(Math.Max(1.0, previewSig.Weight * fit.Height) * _dipPerPoint, 1.0, 12.0 * _dipPerPoint));
+                foreach (var stroke in SignatureGeometry.Place(previewSig, fit))
+                {
+                    if (stroke.Count < 2) continue;
+                    var geo = new StreamGeometry();
+                    using (var ctx = geo.Open())
+                    {
+                        ctx.BeginFigure(new Point(stroke[0].X * _dipPerPoint, stroke[0].Y * _dipPerPoint), false, false);
+                        for (int k = 1; k < stroke.Count; k++)
+                            ctx.LineTo(new Point(stroke[k].X * _dipPerPoint, stroke[k].Y * _dipPerPoint), true, true);
+                    }
+                    geo.Freeze();
+                    dc.DrawGeometry(null, inkPen, geo);
+                }
+            }
+        }
+
+        // Annotation pinned from the Comments panel.
+        if (_pinnedAnnotPage == page && _pinnedAnnotIndex >= 0 && s.TryGetAnnotations(page, out var pinnedList))
+        {
+            var pinned = pinnedList.FirstOrDefault(a => a.Index == _pinnedAnnotIndex);
+            if (pinned is not null)
+            {
+                var d = ToDip(pinned.Rect.Inflate(2.5));
+                var pen = new Pen(Res("App.Accent", 0xFF2563EB), 2.0);
+                dc.DrawRoundedRectangle(Res("App.AccentSubtle", 0x242563EB), pen, d, 5, 5);
+            }
         }
 
         // Hovered link, annotation or form widget.
@@ -1451,6 +1522,11 @@ public sealed class DocumentView : FrameworkElement
             _hoverAnnotPage = -1; _hoverAnnotIndex = -1;
             _hoverWidgetPage = -1; _hoverWidgetIndex = -1;
         }
+        if (page < 0 || page == _pinnedAnnotPage)
+        {
+            _pinnedAnnotPage = -1;
+            _pinnedAnnotIndex = -1;
+        }
         InvalidateVisual();
     }
 
@@ -1660,7 +1736,8 @@ public sealed class DocumentView : FrameworkElement
         for (int i = annots.Count - 1; i >= 0; i--)
         {
             var a = annots[i];
-            if (a.IsStamp) continue;
+            // Replies are hidden bookkeeping annotations: they only live in the Comments panel.
+            if (a.IsStamp || a.IsReply) continue;
             if (a.Subtype != 1 && a.Subtype != 3) continue;
             if (a.Rect.Inflate(2.5).Contains(pt.X, pt.Y)) { index = a.Index; return true; }
         }
@@ -1674,7 +1751,7 @@ public sealed class DocumentView : FrameworkElement
         for (int i = annots.Count - 1; i >= 0; i--)
         {
             var a = annots[i];
-            if (!DocumentSession.IsUserAnnotation(a)) continue;
+            if (!DocumentSession.IsUserAnnotation(a) || a.IsReply) continue;
             if (a.Rect.Inflate(3).Contains(pt.X, pt.Y)) { info = a; return true; }
         }
         return false;
@@ -1796,6 +1873,20 @@ public sealed class DocumentView : FrameworkElement
                     _pendingWidgetIndex = formWidget.Index;
                     CaptureMouse();
                 }
+                break;
+            case ToolKind.Signature:
+                if (!EnsureCanAnnotate(s)) return;
+                if (_pendingSignature is null)
+                {
+                    ErrorOccurred?.Invoke("Choose a signature from Fill & Sign first.");
+                    return;
+                }
+                _boxTool = ActiveTool;
+                _boxPage = page;
+                _boxStart = pt;
+                _boxEnd = pt;
+                _boxDragging = false;
+                CaptureMouse();
                 break;
         }
     }
@@ -2040,6 +2131,7 @@ public sealed class DocumentView : FrameworkElement
                 ToolKind.Stamp => Cursors.Cross,
                 ToolKind.Form => Cursors.Arrow,
                 ToolKind.MarqueeZoom => Cursors.Cross,
+                ToolKind.Signature => Cursors.Cross,
                 _ => Cursors.IBeam,
             };
         }
@@ -2114,6 +2206,7 @@ public sealed class DocumentView : FrameworkElement
             if (rect is { } box)
             {
                 if (tool == ToolKind.Typewriter) FreeTextCreateRequested?.Invoke(page, box);
+                else if (tool == ToolKind.Signature) SignatureCreateRequested?.Invoke(page, box);
                 else StampCreateRequested?.Invoke(page, box);
             }
             return;
@@ -2183,7 +2276,7 @@ public sealed class DocumentView : FrameworkElement
         ReleaseMouseCapture();
     }
 
-    private static PdfRect? ComputeBoxRect(DocumentSession s, int page, ToolKind tool, PdfPoint start, PdfPoint end, bool dragged)
+    private PdfRect? ComputeBoxRect(DocumentSession s, int page, ToolKind tool, PdfPoint start, PdfPoint end, bool dragged)
     {
         if (page < 0 || page >= s.PageCount) return null;
         var info = s.Info.Pages[page];
@@ -2193,16 +2286,25 @@ public sealed class DocumentView : FrameworkElement
         {
             var r = PdfRect.FromPoints(start.X, start.Y, end.X, end.Y);
             x = r.X; y = r.Y; w = r.Width; h = r.Height;
-            double minW = tool == ToolKind.Typewriter ? 60 : 110;
-            double minH = tool == ToolKind.Typewriter ? 26 : 40;
+            double minW = tool == ToolKind.Typewriter ? 60 : tool == ToolKind.Signature ? 46 : 110;
+            double minH = tool == ToolKind.Typewriter ? 26 : tool == ToolKind.Signature ? 20 : 40;
             if (w < minW) w = minW;
             if (h < minH) h = minH;
+        }
+        else if (tool == ToolKind.Signature)
+        {
+            // A plain click drops a signature at a comfortable default height, keeping the profile's proportions.
+            double aspect = Math.Clamp(_pendingSignature?.Aspect ?? 2.2, 0.2, 10.0);
+            h = 46;
+            w = Math.Clamp(h * aspect, 24, Math.Min(260, pw));
+            h = w / aspect;
+            x = start.X;
+            y = start.Y;
         }
         else
         {
             w = tool == ToolKind.Typewriter ? 220 : 150;
             h = tool == ToolKind.Typewriter ? 44 : 48;
-            // A plain click drops the box centred a little to the right of the pointer.
             x = start.X;
             y = start.Y;
         }
@@ -2274,7 +2376,7 @@ public sealed class DocumentView : FrameworkElement
             for (int i = annots.Count - 1; i >= 0; i--)
             {
                 var a = annots[i];
-                if (!DocumentSession.IsUserAnnotation(a)) continue;
+                if (!DocumentSession.IsUserAnnotation(a) || a.IsReply) continue;
                 if (!a.Rect.Inflate(3).Contains(pt.X, pt.Y)) continue;
                 await s.RemoveAnnotationAsync(page, a.Index);
                 return;

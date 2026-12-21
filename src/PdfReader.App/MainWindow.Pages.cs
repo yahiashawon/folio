@@ -24,6 +24,13 @@ public partial class MainWindow
         _thumbItems[s] = Enumerable.Range(0, s.PageCount).Select(i => new PageThumbVm(s, i)).ToList();
         if (!ReferenceEquals(_active, s)) return;
         ResetSearchAfterPageChange();
+        _commentItems.Remove(s);
+        if (ReferenceEquals(_active, s))
+        {
+            _commentSnapshot = null;
+            _commentSnapshotSession = null;
+            ScheduleCommentsRefresh();
+        }
         _syncingThumb = true;
         try { ThumbnailList.ItemsSource = _thumbItems[s]; }
         finally { _syncingThumb = false; }

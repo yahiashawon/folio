@@ -16,15 +16,21 @@ A calm, focused PDF reader and annotator for Windows — built with WPF on .NET 
 | --- | --- |
 | ![Folio reading view](docs/screenshots/reader.png) | ![Highlight, underline, and sticky note on a page](docs/screenshots/annotations.png) |
 
+| Comments & review | Fill & Sign |
+| --- | --- |
+| ![Threaded comments with replies and review status](docs/screenshots/comments.png) | ![Typed signature preview in the signature pad](docs/screenshots/fill-sign.png) |
+
 ## Highlights
 
 - **Open source** — released under the MIT License; the complete source code lives in this repository.
-- **Fluent shell** — Mica window, tabs in the title bar, command bar, collapsible sidebar (Outline and Thumbnails), status bar, toast notifications, light / dark / follow-system themes, per-monitor DPI awareness, reduced-clutter welcome screen with recent files.
+- **Fluent shell** — Mica window, tabs in the title bar, command bar, collapsible sidebar (Outline, Thumbnails, Results and Comments), status bar, toast notifications, light / dark / follow-system themes, per-monitor DPI awareness, reduced-clutter welcome screen with recent files.
 - **Fast, accurate rendering** — PDFium with tiled, cached page rendering, smooth zoom (buttons, slider, presets, `Ctrl` + wheel around the pointer, and marquee zoom with `Z`), Fit width / Fit page / Actual size, view rotation, and high-quality printing (page ranges, copies, 2–16-up N-up, and booklet imposition).
 - **Comfortable reading** — page layouts (Continuous, Single page, Two pages, Two pages with cover), a full-screen Read mode, hands-free Auto-scroll, Read Aloud with Windows speech voices that highlights and follows the spoken word across pages, and Back / Forward history that restores pages, scroll positions and zoom levels.
 - **Reading tools** — text selection and copy, full-document search with highlighted hits and snippets (match case, whole words, all open documents, bookmarks, and a persistent Results tab), clickable internal links and web links, and outline navigation that lands on the exact destination point.
-- **Annotation tools** — highlight, underline, strikeout, ink (freehand drawing with colour and stroke-width palettes), typewriter (FreeText with colour, size and line breaks), stamps (a palette of ready-made labels), sticky notes, and eraser. Right-click any annotation to edit its text, recolour it in place (colour submenu), or delete it. Unlimited undo/redo per tab, dirty-state tracking, and native PDF annotations that survive save and reopen.
-- **Form filling** — click AcroForm text fields, checkboxes, radio buttons and choice lists to fill them in; values and appearances are saved back into the PDF. Signature fields are not supported and say so.
+- **Annotation tools** — highlight, underline, strikeout, ink (freehand drawing with colour and stroke-width palettes), typewriter (FreeText with colour, size and line breaks), stamps (a palette of ready-made labels), sticky notes, and eraser. Right-click any annotation to reply, edit its text, recolour it in place (colour submenu), set a review status, or delete it. Unlimited undo/redo per tab, dirty-state tracking, and native PDF annotations that survive save and reopen.
+- **Comments & review** — a dedicated **Comments** sidebar tab lists every comment, mark, stamp, signature and reply across the document, threads replies under their root, and sorts by page, date (newest first), author, type or review status; search filters by text, author, type, status or page. Replies are saved as hidden PDF annotations that thread under their parent and never print. Review statuses (**Accepted**, **Rejected**, **Completed**, **Cancelled**, or cleared) are stored in Acrobat-compatible `/State` + `/StateModel` keys. Deleting a commented thread removes its replies too, and Undo restores the whole thread with its statuses and links.
+- **Fill & Sign** — a compact palette for signing and marking: add text, place **Check / Cross / Dot** marks, and create signatures or initials by drawing with mouse, pen or touch or by typing a name in a script font (black, blue or red ink). Signatures and marks are placed by clicking or dragging on the page, with a live preview while dragging, and saved as native Ink annotations. Clicking a signature form field places the chosen signature inside it. Saved signatures stay on this computer in `%LocalAppData%\Folio\signatures.json` and can be deleted from **Manage signatures…**.
+- **Form filling** — click AcroForm text fields, checkboxes, radio buttons and choice lists to fill them in; values and appearances are saved back into the PDF. Signature fields accept a drawn signature as ink (see **Fill & Sign**).
 - **Page operations** — right-click a thumbnail to rotate a page clockwise / counter-clockwise (persisted in the file), move it up or down, insert a blank page before or after it, extract selected pages to a new PDF, or delete it after a confirmation prompt. The More menu adds **Insert pages from file…** (pick a page range and where it lands) and **Merge PDF…** (append the pages of one or more files, with password prompts for protected sources).
 - **Export and attachments** — export the text of all or a page range to `.txt`, or export pages as PNG / JPEG images at 72–600 DPI with annotations baked in; view, add, extract and remove embedded file attachments from the More menu.
 - **Real PDF documents** — open password-protected files, respect permission restrictions, save in place (with automatic `.folio-backup`) or save a copy under a new name.
@@ -40,7 +46,7 @@ Each release also provides the standalone single-file `Folio.exe` and `SHA256SUM
 To install a copy you built locally:
 
 ```
-dist\Folio-Setup-1.1.0.exe
+dist\Folio-Setup-1.2.0.exe
 ```
 
 - Installs to `%LocalAppData%\Programs\Folio` for the current user.
@@ -53,7 +59,7 @@ dist\Folio-Setup-1.1.0.exe
 Unattended install / uninstall:
 
 ```powershell
-Folio-Setup-1.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART [/TASKS="desktopicon,pdfassoc"]
+Folio-Setup-1.2.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART [/TASKS="desktopicon,pdfassoc"]
 & "$env:LOCALAPPDATA\Programs\Folio\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
@@ -101,7 +107,7 @@ dotnet test tests\PdfReader.Tests
 | Stop reading aloud, auto-scroll or read mode; close find; back to Select tool; close dialog | `Esc` |
 | Keyboard shortcuts help | `F1` |
 
-Typewriter text: drag a box with `T`, or click the page to place a default-size box. In the text dialog `Enter` starts a new line and `Ctrl+Enter` saves. Click a typewriter box or note with the Select tool to edit it. Right-click an annotation for **Edit**, **Colour** (submenu with swatches) and **Delete**; right-click a thumbnail for the page operations above.
+Typewriter text: drag a box with `T`, or click the page to place a default-size box. In the text dialog `Enter` starts a new line and `Ctrl+Enter` saves. Click a typewriter box or note with the Select tool to edit it. Right-click an annotation for **Reply…**, **Edit**, **Colour** (submenu with swatches), **Set status** and **Delete**; right-click a thumbnail for the page operations above. The **Fill & Sign** button on the command bar opens the sign and mark palette; the **Comments** tab in the sidebar shows, searches and sorts every comment, reply and signature in the document.
 
 ## Project layout
 
@@ -126,11 +132,12 @@ LICENSE                   Project license (MIT)
 
 ## Tests
 
-`tools\build.ps1` runs 22 xUnit tests covering rendering, text extraction and search, outlines/links/forms, rotated pages, encryption and permissions, annotation round-trips (markup, ink colour and geometry, notes under save/reopen/second save), typewriter text add/edit/recolour, stamps (linked label + frame pair), in-place recolouring of markup and ink, AcroForm filling that survives save, page operations (insert blank, move, persistent rotate, delete), page-operation guards and extraction, Save As leaving the original untouched, N-up and booklet imposition, text export with Windows line endings, inserting pages from another file and appending all pages, adding/listing/extracting/replacing/removing attachments and persisting them, and page-image rendering at export scales.
+`tools\build.ps1` runs 26 xUnit tests covering rendering, text extraction and search, outlines/links/forms, rotated pages, encryption and permissions, annotation round-trips (markup, ink colour and geometry, notes under save/reopen/second save), typewriter text add/edit/recolour, stamps (linked label + frame pair), in-place recolouring of markup and ink, AcroForm filling that survives save, page operations (insert blank, move, persistent rotate, delete), page-operation guards and extraction, Save As leaving the original untouched, N-up and booklet imposition, text export with Windows line endings, inserting pages from another file and appending all pages, adding/listing/extracting/replacing/removing attachments and persisting them, page-image rendering at export scales, comment replies (hidden replies, parent references, nested threads and persistence), review statuses (normalisation, clearing and persistence), signature profiles (store round-trip, normalisation, built-in marks and geometry fitting) and drawn signatures (subject, colour, strokes, persistence and `IsSignature` classification).
 
 ## Known limitations
 
-- **Signatures**: digital signature fields cannot be filled or created in Folio; clicking one shows a notice. XFA forms are shown in their rendered form and are not fillable.
+- **Signatures**: signatures and initials created in Folio are stored only on this computer and placed as visual ink (an Ink annotation). They are **not** cryptographic digital signatures, do not certify or lock the document, and do not validate in signature panels. Signature fields can be filled with a drawn signature as ink, but Folio does not create or clear cryptographic signature fields. XFA forms are shown in their rendered form and are not fillable.
+- **Comment replies and status**: replies are hidden Text annotations linked through Folio's `/FolioParent` reference (and shown indented in Folio's Comments panel); other PDF readers may display them as ordinary hidden notes or not thread them automatically. Review statuses are written to `/State` + `/StateModel` (`/Review`, or `/Marked` with `/None` when cleared).
 - **Form field appearance**: after a text field is edited, PDFium regenerates its appearance, which can drop custom borders or backgrounds defined by the original form author (the field value and standard styling are preserved). Other third-party widget appearances are displayed as authored.
 - **Stamps**: Folio stamps are native Ink + FreeText annotation pairs sharing a reference, not certified or encrypted signature stamps. Once placed, a stamp can be deleted (as a pair) but not moved, resized, edited or recoloured in place — delete it and place a new one instead.
 - **Typewriter layout**: multi-line text relies on PDFium's appearance generation. Word wrapping is automatic inside the box, but very long text may not auto-shrink to fit; use a larger box or edit the text if it overflows.

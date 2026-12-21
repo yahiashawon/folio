@@ -30,6 +30,10 @@ public partial class MainWindow : FluentWindow
     private readonly Dictionary<DocumentSession, Button> _tabButtons = new();
     private readonly Dictionary<DocumentSession, List<OutlineItemVm>> _outlineItems = new();
     private readonly Dictionary<DocumentSession, List<PageThumbVm>> _thumbItems = new();
+    private readonly Dictionary<DocumentSession, List<CommentItemVm>> _commentItems = new();
+    private int _commentsVersion;
+    private string _commentSort = "Page";
+    private bool _commentsRefreshQueued;
 
     private DocumentSession? _active;
     private ToolKind _activeTool = ToolKind.Select;
@@ -72,6 +76,7 @@ public partial class MainWindow : FluentWindow
         DocView.FreeTextCreateRequested += (page, rect) => _ = CreateFreeTextAsync(page, rect);
         DocView.FreeTextActivated += (page, index) => _ = EditFreeTextAsync(page, index);
         DocView.StampCreateRequested += (page, rect) => _ = CreateStampAsync(page, rect);
+        DocView.SignatureCreateRequested += (page, rect) => _ = CreateSignatureAsync(page, rect);
         DocView.FormFieldActivated += (page, index, field) => _ = HandleFormFieldAsync(page, index, field);
         DocView.AnnotationMenuFactory = BuildAnnotationMenu;
         DocView.ErrorOccurred += message => ShowToast(message, ToastKind.Warning);
@@ -90,7 +95,7 @@ public partial class MainWindow : FluentWindow
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         var settings = AppState.Current.Settings;
-        _sidebarTab = Math.Clamp(settings.SidebarTab, 0, 2);
+        _sidebarTab = Math.Clamp(settings.SidebarTab, 0, 3);
         _sidebarWidth = Math.Clamp(settings.SidebarWidth, 200, 440);
         _loaded = true;
         InitializeToolTimers();
@@ -100,6 +105,7 @@ public partial class MainWindow : FluentWindow
 
         if (_sidebarTab == 0) OutlineTabButton.IsChecked = true;
         else if (_sidebarTab == 2) ResultsTabButton.IsChecked = true;
+        else if (_sidebarTab == 3) CommentsTabButton.IsChecked = true;
         else ThumbnailTabButton.IsChecked = true;
         ApplySidebarTab();
         SetSidebarVisible(settings.SidebarVisible, persist: false);
@@ -325,6 +331,7 @@ public partial class MainWindow : FluentWindow
             }
         }
 
+        OnCommentsSessionActivated(session);
         RefreshTabStyles();
         ApplySidebarTab();
         UpdateAllUi();
@@ -368,7 +375,10 @@ public partial class MainWindow : FluentWindow
     private void SidebarTab_Checked(object sender, RoutedEventArgs e)
     {
         if (!_loaded) return;
-        _sidebarTab = OutlineTabButton.IsChecked == true ? 0 : ResultsTabButton.IsChecked == true ? 2 : 1;
+        _sidebarTab = OutlineTabButton.IsChecked == true ? 0
+            : ResultsTabButton.IsChecked == true ? 2
+            : CommentsTabButton.IsChecked == true ? 3
+            : 1;
         ApplySidebarTab();
         AppState.Current.Settings.SidebarTab = _sidebarTab;
         AppState.Current.Save();
@@ -380,13 +390,17 @@ public partial class MainWindow : FluentWindow
         bool outline = _sidebarTab == 0;
         bool thumbs = _sidebarTab == 1;
         bool results = _sidebarTab == 2;
+        bool comments = _sidebarTab == 3;
         OutlineList.Visibility = outline ? Visibility.Visible : Visibility.Collapsed;
         ThumbnailList.Visibility = thumbs ? Visibility.Visible : Visibility.Collapsed;
         ResultsList.Visibility = results ? Visibility.Visible : Visibility.Collapsed;
+        CommentsPanel.Visibility = comments ? Visibility.Visible : Visibility.Collapsed;
         bool hasOutline = outline && _active is not null && _outlineItems.TryGetValue(_active, out var items) && items.Count > 0;
         bool showOutlineEmpty = outline && _active is not null && !hasOutline;
         OutlineEmptyText.Visibility = showOutlineEmpty ? Visibility.Visible : Visibility.Collapsed;
         ResultsEmptyText.Visibility = results && ResultsList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        UpdateCommentsEmptyState();
+        if (comments) _ = RefreshCommentsAsync();
         if (thumbs && _active is not null)
         {
             _syncingThumb = true;

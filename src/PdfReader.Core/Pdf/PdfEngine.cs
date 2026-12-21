@@ -804,9 +804,15 @@ public sealed class PdfEngine : IAsyncDisposable
                 string subject = ReadAnnotString(a, "Subj");
                 string name = ReadAnnotString(a, "Name");
                 string reference = ReadAnnotString(a, "NM");
+                string parentRef = ReadAnnotString(a, "FolioParent");
+                string state = ReadAnnotString(a, "State");
+                string stateModel = ReadAnnotString(a, "StateModel");
+                DateTimeOffset? modified = TryParsePdfDate(ReadAnnotString(a, "M"));
                 float bw = 0;
                 if (FPDFAnnot_GetBorder(a, out _, out _, out float w) != 0) bw = w;
-                list.Add(new AnnotationInfo(i, subtype, rect, cr, cg, cb, ca, contents, author, subject, name, bw, reference));
+                int flags = FPDFAnnot_GetFlags(a);
+                list.Add(new AnnotationInfo(i, subtype, rect, cr, cg, cb, ca, contents, author, subject, name, bw, reference,
+                    parentRef, state, stateModel, modified, flags));
             }
             catch { }
             finally { FPDFPage_CloseAnnot(a); }
@@ -847,6 +853,34 @@ public sealed class PdfEngine : IAsyncDisposable
     {
         if (string.IsNullOrEmpty(value)) return false;
         return FPDFAnnot_SetStringValue(annot, AsciiZ(key), Utf16Z(value)) != 0;
+    }
+
+    private static readonly string[] StatusStates = { "Accepted", "Rejected", "Completed", "Cancelled" };
+
+    /// <summary>PDF dates: D:YYYYMMDDHHmmSS with an optional Z or ±HH'mm' zone, or Folio's compact yyyyMMddHHmmsszzz form.</summary>
+    private static DateTimeOffset? TryParsePdfDate(string raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw)) return null;
+        var s = raw.Trim();
+        if (s.StartsWith("D:", StringComparison.OrdinalIgnoreCase)) s = s[2..];
+        var m = Regex.Match(s, @"^(\d{4})(\d{2})?(\d{2})?(\d{2})?(\d{2})?(\d{2})?(Z|[+-]\d{2}:?\d{2}|[+-]\d{2})?");
+        if (!m.Success) return null;
+        int I(int g) => m.Groups[g].Success ? int.Parse(m.Groups[g].Value, CultureInfo.InvariantCulture) : 0;
+        try
+        {
+            var local = new DateTime(I(1), Math.Max(1, I(2)), Math.Max(1, I(3)), I(4), I(5), I(6), DateTimeKind.Unspecified);
+            string zone = m.Groups[7].Value;
+            if (zone.Length == 0)
+                return new DateTimeOffset(DateTime.SpecifyKind(local, DateTimeKind.Local));
+            if (zone == "Z") return new DateTimeOffset(local, TimeSpan.Zero);
+            string z = zone.Replace(":", "");
+            int sign = z[0] == '-' ? -1 : 1;
+            int hh = int.Parse(z.Substring(1, 2), CultureInfo.InvariantCulture);
+            int mm = z.Length >= 5 ? int.Parse(z.Substring(3, 2), CultureInfo.InvariantCulture) : 0;
+            var off = new TimeSpan(sign * hh, sign * mm, 0);
+            return new DateTimeOffset(local, off);
+        }
+        catch { return null; }
     }
 
     /// <summary>Annotation subtypes whose /C colour we read. Widgets (20), links (2), popups (16) and the like are excluded.</summary>
@@ -910,11 +944,11 @@ public sealed class PdfEngine : IAsyncDisposable
         }, ct);
 
     public Task<int> AddMarkupAsync(long documentId, int pageIndex, int subtype, AnnotationColor color, IReadOnlyList<PdfRect> rects,
-        string author, string? contents = null, string? subject = null, CancellationToken ct = default)
-        => Enqueue(() => AddMarkupCore(GetEntry(documentId), pageIndex, subtype, color, rects, author, contents, subject), ct);
+        string author, string? contents = null, string? subject = null, string? refId = null, CancellationToken ct = default)
+        => Enqueue(() => AddMarkupCore(GetEntry(documentId), pageIndex, subtype, color, rects, author, contents, subject, refId), ct);
 
     private int AddMarkupCore(DocEntry entry, int pageIndex, int subtype, AnnotationColor color, IReadOnlyList<PdfRect> rects,
-        string author, string? contents, string? subject)
+        string author, string? contents, string? subject, string? refId = null)
     {
             if (subtype is not (FPDF_ANNOT_HIGHLIGHT or FPDF_ANNOT_UNDERLINE or FPDF_ANNOT_STRIKEOUT or FPDF_ANNOT_SQUIGGLY))
                 throw new ArgumentException("Unsupported markup subtype.", nameof(subtype));
@@ -947,6 +981,7 @@ public sealed class PdfEngine : IAsyncDisposable
                 SetAnnotString(annot, "T", author);
                 SetAnnotString(annot, "Contents", contents);
                 SetAnnotString(annot, "Subj", subject ?? "Highlight");
+                SetAnnotString(annot, "NM", string.IsNullOrWhiteSpace(refId) ? "hl-" + Guid.NewGuid().ToString("N")[..12] : refId);
             }
             finally { FPDFPage_CloseAnnot(annot); }
 
@@ -962,8 +997,25 @@ public sealed class PdfEngine : IAsyncDisposable
         IReadOnlyList<IReadOnlyList<PdfPoint>> strokes, string author, CancellationToken ct = default)
         => Enqueue(() => AddInkCore(GetEntry(documentId), pageIndex, color, width, strokes, author), ct);
 
+    /// <summary>Adds ink with explicit metadata (used to restore annotations and to give signatures their own kind).</summary>
+    public Task<int> AddInkAsync(long documentId, int pageIndex, AnnotationColor color, float width,
+        IReadOnlyList<IReadOnlyList<PdfPoint>> strokes, string author, string? subject, string? refId, string? contents,
+        CancellationToken ct = default)
+        => Enqueue(() => AddInkCore(GetEntry(documentId), pageIndex, color, width, strokes, author, subject, refId, contents), ct);
+
+    /// <summary>
+    /// Places a visual signature: an ink annotation with the subject "Signature", its own reference id and
+    /// the signature's display name as contents. This is drawn ink, not a cryptographic digital signature.
+    /// </summary>
+    public Task<int> AddSignatureAsync(long documentId, int pageIndex, AnnotationColor color, float width,
+        IReadOnlyList<IReadOnlyList<PdfPoint>> strokes, string author, string? name = null, string? refId = null,
+        CancellationToken ct = default)
+        => Enqueue(() => AddInkCore(GetEntry(documentId), pageIndex, color, width, strokes, author, "Signature",
+            string.IsNullOrEmpty(refId) ? "sig-" + Guid.NewGuid().ToString("N")[..12] : refId,
+            string.IsNullOrWhiteSpace(name) ? "Signature" : name), ct);
+
     private int AddInkCore(DocEntry entry, int pageIndex, AnnotationColor color, float width,
-        IReadOnlyList<IReadOnlyList<PdfPoint>> strokes, string author, string? subject = null, string? refId = null)
+        IReadOnlyList<IReadOnlyList<PdfPoint>> strokes, string author, string? subject = null, string? refId = null, string? contents = null)
     {
             IntPtr page = GetPage(entry, pageIndex);
             var geom = GetGeom(page);
@@ -1010,6 +1062,8 @@ public sealed class PdfEngine : IAsyncDisposable
                 SetAnnotString(annot, "T", author);
                 SetAnnotString(annot, "Subj", subject ?? "Ink");
                 SetAnnotString(annot, "NM", refId);
+                SetAnnotString(annot, "Contents", string.IsNullOrWhiteSpace(contents) ? null : contents);
+                FPDFAnnot_SetStringValue(annot, AsciiZ("M"), Utf16Z(DateTimeOffset.Now.ToString("yyyyMMddHHmmsszzz", CultureInfo.InvariantCulture)));
             }
             finally { FPDFPage_CloseAnnot(annot); }
 
@@ -1022,11 +1076,11 @@ public sealed class PdfEngine : IAsyncDisposable
     }
 
     public Task<int> AddTextNoteAsync(long documentId, int pageIndex, double x, double y, AnnotationColor color,
-        string contents, string author, string iconName = "Note", CancellationToken ct = default)
-        => Enqueue(() => AddTextNoteCore(GetEntry(documentId), pageIndex, x, y, color, contents, author, iconName), ct);
+        string contents, string author, string iconName = "Note", string? refId = null, CancellationToken ct = default)
+        => Enqueue(() => AddTextNoteCore(GetEntry(documentId), pageIndex, x, y, color, contents, author, iconName, refId), ct);
 
     private int AddTextNoteCore(DocEntry entry, int pageIndex, double x, double y, AnnotationColor color,
-        string contents, string author, string iconName)
+        string contents, string author, string iconName, string? refId = null)
     {
             IntPtr page = GetPage(entry, pageIndex);
             var geom = GetGeom(page);
@@ -1053,6 +1107,8 @@ public sealed class PdfEngine : IAsyncDisposable
                 SetAnnotString(annot, "T", author);
                 SetAnnotString(annot, "Subj", "Note");
                 SetAnnotString(annot, "Name", iconName);
+                SetAnnotString(annot, "NM", string.IsNullOrWhiteSpace(refId) ? "note-" + Guid.NewGuid().ToString("N")[..12] : refId);
+                FPDFAnnot_SetStringValue(annot, AsciiZ("M"), Utf16Z(DateTimeOffset.Now.ToString("yyyyMMddHHmmsszzz", CultureInfo.InvariantCulture)));
             }
             finally { FPDFPage_CloseAnnot(annot); }
 
@@ -1063,6 +1119,100 @@ public sealed class PdfEngine : IAsyncDisposable
             InvalidatePage(entry, pageIndex);
             return index;
     }
+
+    /// <summary>
+    /// Adds a comment reply: a hidden Text annotation that points at its parent through the custom
+    /// /FolioParent key (the parent's /NM reference). It is stored in the PDF, prints nothing and never
+    /// appears as a sticky note on the page.
+    /// </summary>
+    public Task<int> AddReplyAsync(long documentId, int pageIndex, double x, double y, AnnotationColor color,
+        string contents, string author, string parentRef, string? refId = null, CancellationToken ct = default)
+        => Enqueue(() =>
+        {
+            if (string.IsNullOrWhiteSpace(parentRef)) throw new PdfException("The comment being replied to no longer exists.");
+            var entry = GetEntry(documentId);
+            IntPtr page = GetPage(entry, pageIndex);
+            var geom = GetGeom(page);
+            const double size = 20.0;
+            x = Math.Clamp(x, 0, Math.Max(0, geom.DispW - size));
+            y = Math.Clamp(y, 0, Math.Max(0, geom.DispH - size));
+            var bl = InversePoint(geom, x, y + size);
+            var tr = InversePoint(geom, x + size, y);
+            double ul = Math.Min(bl.X, tr.X), ur = Math.Max(bl.X, tr.X);
+            double ub = Math.Min(bl.Y, tr.Y), ut = Math.Max(bl.Y, tr.Y);
+
+            IntPtr annot = FPDFPage_CreateAnnot(page, FPDF_ANNOT_TEXT);
+            if (annot == IntPtr.Zero) throw new PdfException("The reply could not be created.");
+            try
+            {
+                var rect = ToFsRect(ul, ub, ur, ut);
+                FPDFAnnot_SetRect(annot, ref rect);
+                FPDFAnnot_SetColor(annot, FPDFANNOT_COLORTYPE_Color, color.R, color.G, color.B, 255);
+                FPDFAnnot_SetFlags(annot, 2 /* hidden: replies show only in the Comments panel */);
+                SetAnnotString(annot, "Contents", string.IsNullOrEmpty(contents) ? " " : contents);
+                SetAnnotString(annot, "T", author);
+                SetAnnotString(annot, "Subj", "Reply");
+                SetAnnotString(annot, "NM", string.IsNullOrWhiteSpace(refId) ? "reply-" + Guid.NewGuid().ToString("N")[..12] : refId);
+                SetAnnotString(annot, "FolioParent", parentRef);
+                FPDFAnnot_SetStringValue(annot, AsciiZ("M"), Utf16Z(DateTimeOffset.Now.ToString("yyyyMMddHHmmsszzz", CultureInfo.InvariantCulture)));
+            }
+            finally { FPDFPage_CloseAnnot(annot); }
+
+            int index = FPDFPage_GetAnnotCount(page) - 1;
+            RememberAnnotColor(entry, pageIndex, index, color);
+            entry.TouchedPages.Add(pageIndex);
+            ForceAppearanceGeneration(entry, page);
+            InvalidatePage(entry, pageIndex);
+            return index;
+        }, ct);
+
+    /// <summary>Returns the annotation's /NM reference, assigning one first if the annotation predates Folio's references.</summary>
+    public Task<string> EnsureAnnotNameAsync(long documentId, int pageIndex, int annotIndex, CancellationToken ct = default)
+        => Enqueue(() =>
+        {
+            var entry = GetEntry(documentId);
+            IntPtr page = GetPage(entry, pageIndex);
+            IntPtr annot = FPDFPage_GetAnnot(page, annotIndex);
+            if (annot == IntPtr.Zero) throw new PdfException("The annotation no longer exists.");
+            try
+            {
+                string nm = ReadAnnotString(annot, "NM");
+                if (!string.IsNullOrWhiteSpace(nm)) return nm;
+                nm = "fol-" + Guid.NewGuid().ToString("N")[..12];
+                FPDFAnnot_SetStringValue(annot, AsciiZ("NM"), Utf16Z(nm));
+                entry.TouchedPages.Add(pageIndex);
+                return nm;
+            }
+            finally { FPDFPage_CloseAnnot(annot); }
+        }, ct);
+
+    /// <summary>Valid review states for a comment thread. \"None\" clears the status.</summary>
+    public static readonly IReadOnlyList<string> ReviewStates = new[] { "None", "Accepted", "Rejected", "Completed", "Cancelled" };
+
+    /// <summary>
+    /// Sets the review status of a comment (Acrobat-compatible /State + /StateModel keys, plus Folio's
+    /// /State value of None when cleared). Returns the status stored.
+    /// </summary>
+    public Task<string> SetAnnotationStatusAsync(long documentId, int pageIndex, int annotIndex, string state, CancellationToken ct = default)
+        => Enqueue(() =>
+        {
+            string normalized = ReviewStates.FirstOrDefault(s => string.Equals(s, state, StringComparison.OrdinalIgnoreCase)) ?? "None";
+            var entry = GetEntry(documentId);
+            IntPtr page = GetPage(entry, pageIndex);
+            IntPtr annot = FPDFPage_GetAnnot(page, annotIndex);
+            if (annot == IntPtr.Zero) throw new PdfException("The annotation no longer exists.");
+            try
+            {
+                string model = normalized == "None" ? "Marked" : "Review";
+                FPDFAnnot_SetStringValue(annot, AsciiZ("State"), Utf16Z(normalized));
+                FPDFAnnot_SetStringValue(annot, AsciiZ("StateModel"), Utf16Z(model));
+                FPDFAnnot_SetStringValue(annot, AsciiZ("M"), Utf16Z(DateTimeOffset.Now.ToString("yyyyMMddHHmmsszzz", CultureInfo.InvariantCulture)));
+            }
+            finally { FPDFPage_CloseAnnot(annot); }
+            entry.TouchedPages.Add(pageIndex);
+            // Status never changes an annotation's rendered appearance, so no appearance regeneration is needed.
+            return normalized;
+        }, ct);
 
     public Task SetAnnotationContentsAsync(long documentId, int pageIndex, int annotIndex, string contents, string? author = null, CancellationToken ct = default)
         => Enqueue(() =>
@@ -1190,6 +1340,12 @@ public sealed class PdfEngine : IAsyncDisposable
     public Task<int> AddFreeTextAsync(long documentId, int pageIndex, PdfRect rect, AnnotationColor color, double fontSize,
         string contents, string author, CancellationToken ct = default)
         => Enqueue(() => AddFreeTextCore(GetEntry(documentId), pageIndex, rect, color, fontSize, contents, author, "Typewriter", null, null), ct);
+
+    /// <summary>Re-creates a FreeText annotation with its original subject and reference (used by undo/restore).</summary>
+    public Task<int> AddFreeTextExAsync(long documentId, int pageIndex, PdfRect rect, AnnotationColor color, double fontSize,
+        string contents, string author, string subject, string? refId, CancellationToken ct = default)
+        => Enqueue(() => AddFreeTextCore(GetEntry(documentId), pageIndex, rect, color, fontSize, contents, author,
+            string.IsNullOrWhiteSpace(subject) ? "Typewriter" : subject, refId, null), ct);
 
     private int AddFreeTextCore(DocEntry entry, int pageIndex, PdfRect rect, AnnotationColor color, double fontSize,
         string contents, string author, string subject, string? refId, AnnotationColor? background)

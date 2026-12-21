@@ -138,6 +138,7 @@ public partial class MainWindow
             _outlineItems[session] = FlattenOutline(outline, 0);
             _thumbItems[session] = Enumerable.Range(0, info.PageCount).Select(i => new PageThumbVm(session, i)).ToList();
             session.PagesChanged += () => OnSessionPagesChanged(session);
+            session.PageMutated += _ => OnSessionPageMutated(session);
             _sessions.Add(session);
             RebuildTabs();
             ActivateSession(session);
@@ -199,6 +200,7 @@ public partial class MainWindow
         _sessions.Remove(s);
         _outlineItems.Remove(s);
         _thumbItems.Remove(s);
+        _commentItems.Remove(s);
         RemoveSearchForClosedSession(s);
         bool wasActive = _active == s;
 

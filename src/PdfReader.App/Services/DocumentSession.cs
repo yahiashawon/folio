@@ -165,6 +165,70 @@ public sealed class DocumentSession : INotifyPropertyChanged
         return op.Index;
     }
 
+    /// <summary>
+    /// Adds a comment reply to the thread rooted at <paramref name="parentIndex"/>. Replies are hidden Text
+    /// annotations linked to their parent by reference, so they never clutter the page canvas.
+    /// </summary>
+    public async Task<int> AddReplyAsync(int page, int parentIndex, string contents)
+    {
+        EnsureCanAnnotate();
+        var list = await GetAnnotationsAsync(page);
+        var parent = list.FirstOrDefault(a => a.Index == parentIndex);
+        if (parent is null) throw new PdfException("The comment you are replying to no longer exists.");
+        if (parent.IsStamp || parent.IsSignature || !IsUserAnnotation(parent))
+            throw new PdfException("Replies can only be attached to comments.");
+        string parentRef = parent.Ref;
+        if (string.IsNullOrWhiteSpace(parentRef))
+        {
+            // Older notes may predate reference ids; assign one so replies can point at it.
+            parentRef = await _engine.EnsureAnnotNameAsync(DocumentId, page, parentIndex);
+            _annotations.Remove(page);
+        }
+        var op = new AddReplyOp(page, parentRef, parent.Rect.X, parent.Rect.Y,
+            new AnnotationColor(parent.R, parent.G, parent.B), contents);
+        await op.ExecuteAsync(this);
+        PushNew(op);
+        AfterMutation(page);
+        return op.Index;
+    }
+
+    /// <summary>Sets a comment's review status (None, Accepted, Rejected, Completed or Cancelled). Returns the stored status.</summary>
+    public async Task<string> SetAnnotationStatusAsync(int page, int index, string state)
+    {
+        EnsureCanAnnotate();
+        string normalized = PdfEngine.ReviewStates.FirstOrDefault(s => string.Equals(s, state, StringComparison.OrdinalIgnoreCase)) ?? "None";
+        var list = await GetAnnotationsAsync(page);
+        var info = list.FirstOrDefault(a => a.Index == index);
+        if (info is null) throw new PdfException("That annotation no longer exists.");
+        if (!IsUserAnnotation(info) || info.IsStamp || info.IsSignature) throw new PdfException("Only comments can have a review status.");
+        string oldState = info.ReviewState;
+        if (string.Equals(oldState, normalized, StringComparison.OrdinalIgnoreCase)) return normalized;
+        var op = new SetStatusOp(page, index, oldState, normalized);
+        await op.ExecuteAsync(this);
+        PushNew(op);
+        AfterMutation(page);
+        return normalized;
+    }
+
+    /// <summary>
+    /// Places a saved signature (drawn ink, not a cryptographic signature) inside a page-space rectangle.
+    /// The ink annotation carries the subject "Signature" so it is drawn but not treated as a sketch.
+    /// </summary>
+    public async Task<int> AddSignatureAsync(int page, PdfRect rect, SignatureProfile profile)
+    {
+        EnsureCanAnnotate();
+        if (profile is null || profile.Strokes.Count == 0) throw new PdfException("That signature is empty.");
+        if (rect.Width < 6 || rect.Height < 6) throw new PdfException("The signature area is too small.");
+        var strokes = SignatureGeometry.Place(profile, rect);
+        if (strokes.Count == 0) throw new PdfException("That signature is empty.");
+        float width = (float)Math.Clamp(Math.Max(1.0, profile.Weight * rect.Height), 0.8, 12.0);
+        var op = new AddSignatureOp(page, profile.Color, width, strokes, profile.Name);
+        await op.ExecuteAsync(this);
+        PushNew(op);
+        AfterMutation(page);
+        return op.Index;
+    }
+
     /// <summary>Changes the colour and/or text of an existing note, highlight, underline, strikeout, ink stroke or typewriter text.</summary>
     public async Task UpdateAnnotationAsync(int page, int index, AnnotationColor? color, string? contents)
     {
@@ -236,9 +300,32 @@ public sealed class DocumentSession : INotifyPropertyChanged
             rects = FindKnownMarkupRects(page, index) ?? new[] { info.Rect };
         }
 
-        var op = new RemoveAnnotOp(page, index, info, rects, ink, fontSize);
+        // Threads are removed as a unit: deleting a comment also removes every reply beneath it.
+        var replies = FindDescendants(list, info);
+        var op = new RemoveAnnotOp(page, index, info, rects, ink, fontSize, replies);
         await ApplyNewRemovalAsync(op);
         AfterMutation(page);
+    }
+
+    /// <summary>Collects all transitive replies that belong to <paramref name="root"/>'s thread.</summary>
+    private static List<AnnotationInfo> FindDescendants(IReadOnlyList<AnnotationInfo> list, AnnotationInfo root)
+    {
+        var picked = new List<AnnotationInfo>();
+        if (string.IsNullOrEmpty(root.Ref)) return picked;
+        var roots = new HashSet<string>(StringComparer.Ordinal) { root.Ref };
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (var a in list)
+            {
+                if (!a.IsReply || string.IsNullOrEmpty(a.ParentRef) || !roots.Contains(a.ParentRef)) continue;
+                if (picked.Any(p => ReferenceEquals(p, a) || (p.Index == a.Index && p.Subtype == a.Subtype))) continue;
+                picked.Add(a);
+                if (!string.IsNullOrEmpty(a.Ref) && roots.Add(a.Ref)) grew = true;
+            }
+        }
+        return picked.OrderBy(a => a.Index).ToList();
     }
 
     // ------------------------------------------------------------------ form fields
@@ -474,15 +561,24 @@ public sealed class DocumentSession : INotifyPropertyChanged
 
     private async Task ApplyNewRemovalAsync(RemoveAnnotOp op)
     {
-        int r = op.Index;
         _redo.Clear();
-        var refs = _undo.Where(o => o.Page == op.Page && o is not RemoveAnnotOp and not RemoveStampOp && o.Index == r).ToList();
+        var targets = new List<AnnotationInfo> { op.Info };
+        targets.AddRange(op.Replies);
+        var removedIndices = targets.Select(a => a.Index).ToHashSet();
+        // Any pending add/update/status op for one of the removed annotations is detached so it can be re-attached on undo.
+        var refs = _undo.Where(o => o.Page == op.Page && o is not RemoveAnnotOp and not RemoveStampOp && removedIndices.Contains(o.Index)).ToList();
         op.DetachedRefs = refs;
+        op.DetachedOldIndex = refs.ToDictionary(o => o, o => o.Index);
 
-        await EngineRemoveAsync(op.Page, r);
-
+        var skip = new HashSet<IAnnotationOp>(refs) { op };
+        foreach (var target in targets.OrderByDescending(a => a.Index))
+        {
+            await EngineRemoveAsync(op.Page, target.Index);
+            AdjustIndices(op.Page, target.Index, skip);
+        }
         foreach (var reference in refs) reference.Index = -1;
-        AdjustIndices(op.Page, r, new HashSet<IAnnotationOp>(refs) { op });
+        op.Index = -1;
+        op.RestoredIndices = new();
         _undo.Add(op);
         OnPropertyChanged(nameof(CanUndo));
         OnPropertyChanged(nameof(CanRedo));
@@ -560,17 +656,60 @@ public sealed class DocumentSession : INotifyPropertyChanged
         var color = new AnnotationColor(i.R, i.G, i.B);
         string author = string.IsNullOrEmpty(i.Author) ? Author : i.Author;
         string? contents = string.IsNullOrWhiteSpace(i.Contents) ? null : i.Contents;
+        string? refId = string.IsNullOrWhiteSpace(i.Ref) ? null : i.Ref;
+        // Replies keep their own hidden Reply form, pointing at the parent's preserved reference.
+        if (i.IsReply)
+            return await _engine.AddReplyAsync(DocumentId, op.Page, i.Rect.X, i.Rect.Y, color, i.Contents, author, i.ParentRef, refId);
         return i.Subtype switch
         {
             9 or 10 or 11 or 12 => await _engine.AddMarkupAsync(DocumentId, op.Page, i.Subtype, color,
-                op.Rects ?? new[] { i.Rect }, author, contents, string.IsNullOrEmpty(i.Subject) ? null : i.Subject),
+                op.Rects ?? new[] { i.Rect }, author, contents, string.IsNullOrEmpty(i.Subject) ? null : i.Subject, refId),
+            15 when i.IsSignature => await _engine.AddSignatureAsync(DocumentId, op.Page, color, Math.Max(0.5f, i.BorderWidth),
+                op.InkStrokes ?? new IReadOnlyList<PdfPoint>[] { Array.Empty<PdfPoint>() }, author, contents, refId),
             15 => await _engine.AddInkAsync(DocumentId, op.Page, color, Math.Max(0.5f, i.BorderWidth),
-                op.InkStrokes ?? new IReadOnlyList<PdfPoint>[] { Array.Empty<PdfPoint>() }, author),
+                op.InkStrokes ?? new IReadOnlyList<PdfPoint>[] { Array.Empty<PdfPoint>() }, author,
+                string.IsNullOrEmpty(i.Subject) ? "Ink" : i.Subject, refId, contents),
             1 => await _engine.AddTextNoteAsync(DocumentId, op.Page, i.Rect.X, i.Rect.Y, color, i.Contents, author,
-                string.IsNullOrEmpty(i.Name) ? "Note" : i.Name),
-            3 => await _engine.AddFreeTextAsync(DocumentId, op.Page, i.Rect, color, op.FontSize ?? 14, i.Contents, author),
+                string.IsNullOrEmpty(i.Name) ? "Note" : i.Name, refId),
+            3 => await _engine.AddFreeTextExAsync(DocumentId, op.Page, i.Rect, color, op.FontSize ?? 14, i.Contents, author,
+                string.IsNullOrEmpty(i.Subject) ? "Typewriter" : i.Subject, refId),
             _ => throw new PdfException("This annotation type cannot be restored."),
         };
+    }
+
+    private async Task<int> ReAddReplyAsync(int page, AnnotationInfo reply)
+    {
+        var color = new AnnotationColor(reply.R, reply.G, reply.B);
+        string author = string.IsNullOrEmpty(reply.Author) ? Author : reply.Author;
+        return await _engine.AddReplyAsync(DocumentId, page, reply.Rect.X, reply.Rect.Y, color, reply.Contents, author,
+            reply.ParentRef, string.IsNullOrWhiteSpace(reply.Ref) ? null : reply.Ref);
+    }
+
+    /// <summary>Undoes a removal: restores the annotation and every reply in its thread, preserving references.</summary>
+    private async Task RestoreRemovedAsync(RemoveAnnotOp rem)
+    {
+        int newRoot = await ReAddAsync(rem);
+        rem.Index = newRoot;
+        if (rem.Info.HasState)
+            await _engine.SetAnnotationStatusAsync(DocumentId, rem.Page, newRoot, rem.Info.ReviewState);
+        var map = new Dictionary<int, int> { [rem.Info.Index] = newRoot };
+        var restored = new List<(int OldIndex, int NewIndex)> { (rem.Info.Index, newRoot) };
+        foreach (var reply in rem.Replies.OrderBy(r => r.Index))
+        {
+            int ni = await ReAddReplyAsync(rem.Page, reply);
+            if (reply.HasState)
+                await _engine.SetAnnotationStatusAsync(DocumentId, rem.Page, ni, reply.ReviewState);
+            map[reply.Index] = ni;
+            restored.Add((reply.Index, ni));
+        }
+        rem.RestoredIndices = restored;
+        foreach (var reference in rem.DetachedRefs)
+        {
+            if (rem.DetachedOldIndex.TryGetValue(reference, out int oldIndex) && map.TryGetValue(oldIndex, out int ni))
+                reference.Index = ni;
+            else
+                reference.Index = newRoot;
+        }
     }
 
     /// <summary>Recovers the outer stamp box from its FreeText label rectangle (the label sits inset by a small padding).</summary>
@@ -618,6 +757,12 @@ public sealed class DocumentSession : INotifyPropertyChanged
             case AddFreeTextOp add:
                 await UndoAddAsync(add, add.Index);
                 break;
+            case AddReplyOp add:
+                await UndoAddAsync(add, add.Index);
+                break;
+            case AddSignatureOp add:
+                await UndoAddAsync(add, add.Index);
+                break;
             case AddStampOp add:
                 {
                     var skip = new HashSet<IAnnotationOp> { add };
@@ -632,13 +777,8 @@ public sealed class DocumentSession : INotifyPropertyChanged
                     break;
                 }
             case RemoveAnnotOp rem:
-                {
-                    int newIndex = await ReAddAsync(rem);
-                    foreach (var reference in rem.DetachedRefs)
-                        if (reference is not RemoveAnnotOp and not RemoveStampOp) reference.Index = newIndex;
-                    rem.Index = newIndex;
-                    break;
-                }
+                await RestoreRemovedAsync(rem);
+                break;
             case RemoveStampOp rem:
                 {
                     int newIndex = await ReAddStampAsync(rem);
@@ -648,7 +788,12 @@ public sealed class DocumentSession : INotifyPropertyChanged
                     break;
                 }
             case UpdateAnnotOp upd:
-                await _engine.UpdateAnnotationAsync(DocumentId, upd.Page, upd.Index, upd.OldColor, upd.OldContents);
+                if (upd.Index >= 0)
+                    await _engine.UpdateAnnotationAsync(DocumentId, upd.Page, upd.Index, upd.OldColor, upd.OldContents);
+                break;
+            case SetStatusOp st:
+                if (st.Index >= 0)
+                    await _engine.SetAnnotationStatusAsync(DocumentId, st.Page, st.Index, st.OldState);
                 break;
         }
         _redo.Add(op);
@@ -693,13 +838,28 @@ public sealed class DocumentSession : INotifyPropertyChanged
                 await add.ExecuteAsync(this);
                 RestoreRefsOf(add, add.Index);
                 break;
+            case AddReplyOp add:
+                await add.ExecuteAsync(this);
+                RestoreRefsOf(add, add.Index);
+                break;
+            case AddSignatureOp add:
+                await add.ExecuteAsync(this);
+                RestoreRefsOf(add, add.Index);
+                break;
             case RemoveAnnotOp rem:
                 {
-                    int r = rem.Index;
-                    await EngineRemoveAsync(rem.Page, r);
-                    foreach (var reference in rem.DetachedRefs)
-                        if (reference is not RemoveAnnotOp and not RemoveStampOp) reference.Index = -1;
-                    AdjustIndices(rem.Page, r, new HashSet<IAnnotationOp>(rem.DetachedRefs) { rem });
+                    var targets = rem.RestoredIndices.Count > 0
+                        ? rem.RestoredIndices.Select(x => x.NewIndex).Distinct().OrderByDescending(i => i).ToList()
+                        : new List<int> { rem.Index };
+                    var skip = new HashSet<IAnnotationOp>(rem.DetachedRefs) { rem };
+                    foreach (var reference in rem.DetachedRefs) reference.Index = -1;
+                    foreach (int idx in targets)
+                    {
+                        await EngineRemoveAsync(rem.Page, idx);
+                        AdjustIndices(rem.Page, idx, skip);
+                    }
+                    rem.Index = -1;
+                    rem.RestoredIndices = new();
                     break;
                 }
             case RemoveStampOp rem:
@@ -717,6 +877,9 @@ public sealed class DocumentSession : INotifyPropertyChanged
                 }
             case UpdateAnnotOp upd:
                 await _engine.UpdateAnnotationAsync(DocumentId, upd.Page, upd.Index, upd.NewColor, upd.NewContents);
+                break;
+            case SetStatusOp st:
+                await _engine.SetAnnotationStatusAsync(DocumentId, st.Page, st.Index, st.NewState);
                 break;
         }
         _undo.Add(op);
@@ -872,11 +1035,65 @@ public sealed class DocumentSession : INotifyPropertyChanged
             => s._engine.UpdateAnnotationAsync(s.DocumentId, Page, Index, NewColor, NewContents);
     }
 
+    private sealed class AddReplyOp : IAnnotationOp
+    {
+        public AddReplyOp(int page, string parentRef, double x, double y, AnnotationColor color, string contents)
+        {
+            Page = page; ParentRef = parentRef; X = x; Y = y; Color = color; Contents = contents;
+        }
+        public int Page { get; }
+        public int Index { get; set; } = -1;
+        public string ParentRef { get; }
+        public double X { get; }
+        public double Y { get; }
+        public AnnotationColor Color { get; }
+        public string Contents { get; }
+
+        public Task ExecuteAsync(DocumentSession s) => Add(s);
+        private async Task Add(DocumentSession s)
+            => Index = await s._engine.AddReplyAsync(s.DocumentId, Page, X, Y, Color, Contents, s.Author, ParentRef);
+    }
+
+    private sealed class AddSignatureOp : IAnnotationOp
+    {
+        public AddSignatureOp(int page, AnnotationColor color, float width, List<List<PdfPoint>> strokes, string name)
+        {
+            Page = page; Color = color; Width = width; Strokes = strokes; Name = name;
+        }
+        public int Page { get; }
+        public int Index { get; set; } = -1;
+        public AnnotationColor Color { get; }
+        public float Width { get; }
+        public List<List<PdfPoint>> Strokes { get; }
+        public string Name { get; }
+
+        public Task ExecuteAsync(DocumentSession s) => Add(s);
+        private async Task Add(DocumentSession s)
+            => Index = await s._engine.AddSignatureAsync(s.DocumentId, Page, Color, Width, Strokes, s.Author, Name);
+    }
+
+    private sealed class SetStatusOp : IAnnotationOp
+    {
+        public SetStatusOp(int page, int index, string oldState, string newState)
+        {
+            Page = page; Index = index; OldState = oldState; NewState = newState;
+        }
+        public int Page { get; }
+        public int Index { get; set; }
+        public string OldState { get; }
+        public string NewState { get; }
+
+        public Task ExecuteAsync(DocumentSession s)
+            => s._engine.SetAnnotationStatusAsync(s.DocumentId, Page, Index, NewState);
+    }
+
     private sealed class RemoveAnnotOp : IAnnotationOp
     {
-        public RemoveAnnotOp(int page, int index, AnnotationInfo info, PdfRect[]? rects, IReadOnlyList<IReadOnlyList<PdfPoint>>? ink, double? fontSize)
+        public RemoveAnnotOp(int page, int index, AnnotationInfo info, PdfRect[]? rects, IReadOnlyList<IReadOnlyList<PdfPoint>>? ink, double? fontSize,
+            List<AnnotationInfo>? replies = null)
         {
             Page = page; Index = index; Info = info; Rects = rects; InkStrokes = ink; FontSize = fontSize;
+            Replies = replies ?? new List<AnnotationInfo>();
         }
         public int Page { get; }
         public int Index { get; set; }
@@ -884,7 +1101,13 @@ public sealed class DocumentSession : INotifyPropertyChanged
         public PdfRect[]? Rects { get; }
         public IReadOnlyList<IReadOnlyList<PdfPoint>>? InkStrokes { get; }
         public double? FontSize { get; }
+        /// <summary>Reply annotations that belonged to this thread when it was removed (restored with it).</summary>
+        public List<AnnotationInfo> Replies { get; }
         public List<IAnnotationOp> DetachedRefs { get; set; } = new();
+        /// <summary>Each detached op's annotation index at the moment of removal.</summary>
+        public Dictionary<IAnnotationOp, int> DetachedOldIndex { get; set; } = new();
+        /// <summary>Old→new annotation indices from the last restore, used to redo the multi-annotation removal.</summary>
+        public List<(int OldIndex, int NewIndex)> RestoredIndices { get; set; } = new();
 
         public Task ExecuteAsync(DocumentSession s)
             => s._engine.RemoveAnnotationAsync(s.DocumentId, Page, Index);

@@ -17,6 +17,8 @@ public enum ToolKind
     Stamp,
     Form,
     MarqueeZoom,
+    /// <summary>Places the chosen saved signature, initials or mark as drawn ink.</summary>
+    Signature,
 }
 
 public enum ZoomMode

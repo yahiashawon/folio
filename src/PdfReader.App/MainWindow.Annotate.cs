@@ -110,7 +110,7 @@ public partial class MainWindow
         var menu = new ContextMenu { Style = (Style)FindResource("FlyoutMenu") };
         menu.Resources.Add(typeof(MenuItem), new Style(typeof(MenuItem), (Style)FindResource("FlyoutMenuItem")));
 
-        bool editableText = !info.IsStamp && info.Subtype is 1 or 3;
+        bool editableText = !info.IsStamp && !info.IsSignature && !info.IsReply && info.Subtype is 1 or 3;
         if (editableText)
         {
             var edit = new MenuItem
@@ -127,7 +127,42 @@ public partial class MainWindow
             menu.Items.Add(edit);
         }
 
-        if (!info.IsStamp && info.Subtype is 1 or 3 or 9 or 10 or 11 or 12 or 15)
+        bool isComment = !info.IsStamp && !info.IsSignature;
+        if (isComment)
+        {
+            var reply = new MenuItem
+            {
+                Header = "Reply…",
+                Icon = new SymbolIcon { Symbol = SymbolRegular.ArrowReply20, FontSize = 16 },
+                IsEnabled = s.CanAnnotate,
+            };
+            reply.Click += (_, _) => _ = ReplyToAnnotationAsync(page, index);
+            menu.Items.Add(reply);
+
+            var status = new MenuItem
+            {
+                Header = info.HasState ? $"Status: {info.ReviewState}" : "Set status",
+                Icon = new SymbolIcon { Symbol = SymbolRegular.Status20, FontSize = 16 },
+                IsEnabled = s.CanAnnotate,
+            };
+            foreach (var state in PdfEngine.ReviewStates)
+            {
+                string value = state;
+                bool current = string.Equals(info.ReviewState, value, StringComparison.OrdinalIgnoreCase);
+                string label = value == "None" ? "No status" : value;
+                var item = new MenuItem
+                {
+                    Header = current ? "✓ " + label : label,
+                    IsChecked = current,
+                    IsEnabled = !current || value == "None",
+                };
+                item.Click += (_, _) => _ = ChangeAnnotationStatusAsync(page, index, value);
+                status.Items.Add(item);
+            }
+            menu.Items.Add(status);
+        }
+
+        if (!info.IsStamp && !info.IsReply && info.Subtype is 1 or 3 or 9 or 10 or 11 or 12 or 15)
         {
             var swatches = info.Subtype == 3 ? Swatch.TextSwatches : Swatch.RecolorSwatches;
             var colour = new MenuItem
@@ -155,15 +190,41 @@ public partial class MainWindow
         }
 
         menu.Items.Add(new Separator());
+        int replyCount = info.IsReply ? 0 : CountThreadReplies(list, info);
+        string deleteHeader = info.IsStamp ? "Delete stamp"
+            : info.IsReply ? "Delete reply"
+            : replyCount > 0 ? (replyCount == 1 ? "Delete thread (1 reply)" : $"Delete thread ({replyCount} replies)")
+            : "Delete annotation";
         var delete = new MenuItem
         {
-            Header = info.IsStamp ? "Delete stamp" : "Delete annotation",
+            Header = deleteHeader,
             Icon = new SymbolIcon { Symbol = SymbolRegular.Delete20, FontSize = 16 },
             IsEnabled = s.CanAnnotate,
         };
         delete.Click += (_, _) => _ = DeleteAnnotationAsync(page, index);
         menu.Items.Add(delete);
         return menu;
+    }
+
+    private static int CountThreadReplies(IReadOnlyList<AnnotationInfo> list, AnnotationInfo root)
+    {
+        if (string.IsNullOrEmpty(root.Ref)) return 0;
+        var threadRefs = new HashSet<string>(StringComparer.Ordinal) { root.Ref };
+        var seen = new HashSet<int>();
+        int count = 0;
+        bool grew = true;
+        while (grew)
+        {
+            grew = false;
+            foreach (var a in list)
+            {
+                if (!a.IsReply || string.IsNullOrEmpty(a.ParentRef) || !threadRefs.Contains(a.ParentRef)) continue;
+                if (!seen.Add(a.Index)) continue;
+                count++;
+                if (!string.IsNullOrEmpty(a.Ref) && threadRefs.Add(a.Ref)) grew = true;
+            }
+        }
+        return count;
     }
 
     private async Task RecolorAnnotationAsync(int page, int index, AnnotationColor color)
@@ -214,7 +275,7 @@ public partial class MainWindow
         {
             if (field.FieldType == FormFieldType.Signature)
             {
-                ShowToast("Signature fields can't be filled in Folio", ToastKind.Warning);
+                await FillSignatureFieldAsync(s, page, index, field);
                 return;
             }
             if (field.IsButton || field.FieldType == FormFieldType.PushButton)

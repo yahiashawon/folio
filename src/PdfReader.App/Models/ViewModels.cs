@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using PdfReader.App.Services;
 using PdfReader.Core.Pdf;
+using Wpf.Ui.Controls;
 
 namespace PdfReader.App.Models;
 
@@ -96,4 +97,29 @@ public sealed class OutlineItemVm
     public Thickness Indent => new(Depth * 14, 0, 0, 0);
     public bool HasPage => Node.PageIndex >= 0 || !string.IsNullOrEmpty(Node.Uri);
     public string KindIcon => string.IsNullOrEmpty(Node.Uri) ? "Document20" : "Link20";
+}
+
+/// <summary>One row in the Comments sidebar: either a page/group header or a comment (root or reply).</summary>
+public sealed class CommentItemVm
+{
+    public bool IsHeader { get; init; }
+    public string HeaderText { get; init; } = "";
+    public Visibility HeaderVisibility => IsHeader ? Visibility.Visible : Visibility.Collapsed;
+    public Visibility ItemVisibility => IsHeader ? Visibility.Collapsed : Visibility.Visible;
+
+    public int Page { get; init; }
+    public int AnnotationIndex { get; init; } = -1;
+    public string Author { get; init; } = "";
+    public string Snippet { get; init; } = "";
+    public string Meta { get; init; } = "";
+    public string PageLabel { get; init; } = "";
+    public string ReplyLabel { get; init; } = "";
+    public Visibility ReplyVisibility => string.IsNullOrEmpty(ReplyLabel) ? Visibility.Collapsed : Visibility.Visible;
+    public Visibility ReplyGlyphVisibility => IsReply ? Visibility.Visible : Visibility.Collapsed;
+    public bool IsReply { get; init; }
+    public Thickness RowMargin => new(IsReply ? 18 : 0, 0, 0, 0);
+    public SymbolRegular Icon { get; init; } = SymbolRegular.Comment20;
+    public Brush AccentBrush { get; init; } = Brushes.Transparent;
+
+    public bool IsComment => !IsHeader && AnnotationIndex >= 0;
 }

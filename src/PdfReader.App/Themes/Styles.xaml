@@ -675,6 +675,7 @@
     <Style x:Key="RadioPill" TargetType="{x:Type RadioButton}">
         <Setter Property="Foreground" Value="{DynamicResource App.TextPrimary}" />
         <Setter Property="FontSize" Value="13" />
+        <Setter Property="Padding" Value="14,7" />
         <Setter Property="FocusVisualStyle" Value="{x:Null}" />
         <Setter Property="OverridesDefaultStyle" Value="True" />
         <Setter Property="SnapsToDevicePixels" Value="True" />
@@ -687,7 +688,7 @@
                             BorderBrush="{DynamicResource App.ControlBorder}"
                             BorderThickness="1"
                             CornerRadius="7"
-                            Padding="14,7"
+                            Padding="{TemplateBinding Padding}"
                             SnapsToDevicePixels="True">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" RecognizesAccessKey="False" />
                     </Border>

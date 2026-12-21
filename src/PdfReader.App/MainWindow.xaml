@@ -157,6 +157,10 @@
                                   Click="Tool_Click" ToolTip="Fill forms — click fields to fill them (F)">
                         <ui:SymbolIcon Symbol="Form20" />
                     </ToggleButton>
+                    <Button x:Name="FillSignButton" Style="{StaticResource ToolButton}"
+                            Click="FillSign_Click" ToolTip="Fill &amp; Sign — add text, check marks, initials and signatures">
+                        <ui:SymbolIcon Symbol="Signature20" />
+                    </Button>
                     <ToggleButton x:Name="EraseToggle" Style="{StaticResource ToolToggleButton}" Tag="Erase"
                                   Click="Tool_Click" ToolTip="Erase an annotation (E)">
                         <ui:SymbolIcon Symbol="Eraser20" />
@@ -281,13 +285,15 @@
                     </Grid.RowDefinitions>
                     <Border Grid.Row="0" Padding="10,10,10,8">
                         <Border Background="{DynamicResource App.ControlSubtle}" CornerRadius="8" Padding="3">
-                            <UniformGrid Columns="3">
+                            <UniformGrid Columns="4">
                                 <RadioButton x:Name="OutlineTabButton" Style="{StaticResource RadioPill}" GroupName="SidebarTabs"
-                                             Content="Outline" Padding="4,6" Checked="SidebarTab_Checked" />
+                                             Content="Outline" Padding="0,6" FontSize="10.5" ToolTip="Document outline" Checked="SidebarTab_Checked" />
                                 <RadioButton x:Name="ThumbnailTabButton" Style="{StaticResource RadioPill}" GroupName="SidebarTabs"
-                                             Content="Thumbnails" Padding="4,6" IsChecked="True" Checked="SidebarTab_Checked" />
+                                             Content="Pages" Padding="0,6" FontSize="10.5" ToolTip="Page thumbnails" IsChecked="True" Checked="SidebarTab_Checked" />
                                 <RadioButton x:Name="ResultsTabButton" Style="{StaticResource RadioPill}" GroupName="SidebarTabs"
-                                             Content="Results" Padding="4,6" Checked="SidebarTab_Checked" />
+                                             Content="Results" Padding="0,6" FontSize="10.5" ToolTip="Search results" Checked="SidebarTab_Checked" />
+                                <RadioButton x:Name="CommentsTabButton" Style="{StaticResource RadioPill}" GroupName="SidebarTabs"
+                                             Content="Comments" Padding="0,6" FontSize="10.5" ToolTip="Comments and replies (threaded)" Checked="SidebarTab_Checked" />
                             </UniformGrid>
                         </Border>
                     </Border>
@@ -348,6 +354,90 @@
                         <TextBlock x:Name="ResultsEmptyText" Text="Search results will appear here. Press Ctrl+F to search this document or every open document."
                                    Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
                                    TextAlignment="Center" Foreground="{DynamicResource App.TextTertiary}" FontSize="12.5" Margin="24" />
+
+                        <!-- Threaded comments: notes, highlights, ink, typewriter text, stamps and replies -->
+                        <Grid x:Name="CommentsPanel" Visibility="Collapsed">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid Grid.Row="0" Margin="10,0,10,8">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="Auto" />
+                                </Grid.ColumnDefinitions>
+                                <TextBox x:Name="CommentsSearchBox" Style="{StaticResource InputBox}" Height="30"
+                                         Padding="8,0" FontSize="12" TextChanged="CommentsSearchBox_TextChanged"
+                                         ToolTip="Filter comments and replies" />
+                                <Button x:Name="CommentsSortButton" Grid.Column="1" Style="{StaticResource SubtleButton}"
+                                        Height="30" Margin="4,0,0,0" Padding="8,0" Click="CommentsSortButton_Click"
+                                        Content="By page" ToolTip="Sort and group comments">
+                                    <Button.ContextMenu>
+                                        <ContextMenu x:Name="CommentsSortMenu" Style="{StaticResource FlyoutMenu}" Placement="Bottom">
+                                            <ContextMenu.Resources>
+                                                <Style TargetType="{x:Type MenuItem}" BasedOn="{StaticResource FlyoutMenuItem}" />
+                                            </ContextMenu.Resources>
+                                            <MenuItem Header="By page" Tag="Page" Click="CommentsSort_Click" />
+                                            <MenuItem Header="By date (newest first)" Tag="Date" Click="CommentsSort_Click" />
+                                            <MenuItem Header="By author" Tag="Author" Click="CommentsSort_Click" />
+                                            <MenuItem Header="By type" Tag="Type" Click="CommentsSort_Click" />
+                                            <MenuItem Header="By status" Tag="Status" Click="CommentsSort_Click" />
+                                        </ContextMenu>
+                                    </Button.ContextMenu>
+                                </Button>
+                            </Grid>
+                            <ListBox x:Name="CommentsList" Grid.Row="1" Style="{StaticResource FlatListBox}" Margin="0,0,0,8"
+                                     SelectionChanged="CommentsList_SelectionChanged"
+                                     ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                                <ListBox.ItemTemplate>
+                                    <DataTemplate>
+                                        <StackPanel Margin="2,2,2,2">
+                                            <TextBlock Text="{Binding HeaderText}" Visibility="{Binding HeaderVisibility}"
+                                                       FontSize="11.5" FontWeight="SemiBold" Margin="10,10,4,4"
+                                                       Foreground="{DynamicResource App.TextTertiary}" />
+                                            <Border Visibility="{Binding ItemVisibility}" Margin="{Binding RowMargin}"
+                                                    Padding="8,6,8,7" CornerRadius="7" Background="Transparent">
+                                                <StackPanel>
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="Auto" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="Auto" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <ui:SymbolIcon Grid.Column="0" Symbol="{Binding Icon}" FontSize="14"
+                                                                       Margin="0,1,6,0" VerticalAlignment="Top"
+                                                                       Foreground="{DynamicResource App.Accent}" />
+                                                        <StackPanel Grid.Column="1">
+                                                            <StackPanel Orientation="Horizontal">
+                                                                <ui:SymbolIcon Symbol="ArrowReply16" FontSize="11" Margin="0,1,4,0"
+                                                                               Visibility="{Binding ReplyGlyphVisibility}"
+                                                                               Foreground="{DynamicResource App.TextTertiary}" />
+                                                                <TextBlock Text="{Binding Author}" FontSize="12.5" FontWeight="SemiBold"
+                                                                           Foreground="{DynamicResource App.TextPrimary}" TextTrimming="CharacterEllipsis" />
+                                                            </StackPanel>
+                                                            <TextBlock Text="{Binding Snippet}" FontSize="12.5" TextWrapping="Wrap"
+                                                                       Margin="0,2,0,0" Foreground="{DynamicResource App.TextPrimary}" />
+                                                            <TextBlock Text="{Binding Meta}" FontSize="11" Margin="0,3,0,0" TextWrapping="Wrap"
+                                                                       Foreground="{DynamicResource App.TextTertiary}" />
+                                                            <TextBlock Text="{Binding ReplyLabel}" Visibility="{Binding ReplyVisibility}"
+                                                                       FontSize="11" Margin="0,2,0,0"
+                                                                       Foreground="{DynamicResource App.TextSecondary}" />
+                                                        </StackPanel>
+                                                        <TextBlock Grid.Column="2" Text="{Binding PageLabel}" FontSize="11" Margin="6,1,0,0"
+                                                                   VerticalAlignment="Top" Foreground="{DynamicResource App.TextTertiary}" />
+                                                    </Grid>
+                                                </StackPanel>
+                                            </Border>
+                                        </StackPanel>
+                                    </DataTemplate>
+                                </ListBox.ItemTemplate>
+                            </ListBox>
+                            <TextBlock x:Name="CommentsEmptyText" Grid.Row="1"
+                                       Text="No comments yet. Add a note, highlight or typewriter text, or use Fill &amp; Sign, and they will be listed here."
+                                       Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                       TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource App.TextTertiary}"
+                                       FontSize="12.5" Margin="24" />
+                        </Grid>
                     </Grid>
                 </Grid>
             </Border>

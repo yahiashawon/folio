@@ -156,10 +156,21 @@ public sealed class OutlineNode
 
 public sealed record AnnotationInfo(
     int Index, int Subtype, PdfRect Rect, byte R, byte G, byte B, byte A,
-    string Contents, string Author, string Subject, string Name, float BorderWidth, string Ref = "")
+    string Contents, string Author, string Subject, string Name, float BorderWidth, string Ref = "",
+    string ParentRef = "", string State = "", string StateModel = "", DateTimeOffset? Modified = null, int Flags = 0)
 {
     public bool IsMarkup => Subtype is 9 or 10 or 11 or 12;
     public bool IsStamp => Subtype is 3 or 15 && string.Equals(Subject, "Stamp", StringComparison.OrdinalIgnoreCase);
+    /// <summary>A hidden comment reply created by Folio; it belongs to the annotation named by <see cref="ParentRef"/>.</summary>
+    public bool IsReply => string.Equals(Subject, "Reply", StringComparison.OrdinalIgnoreCase);
+    /// <summary>A signature image placed by Fill &amp; Sign (visual only, not a digital certificate).</summary>
+    public bool IsSignature => Subtype == 15 && string.Equals(Subject, "Signature", StringComparison.OrdinalIgnoreCase);
+    public bool HasState => !string.IsNullOrEmpty(State) && !string.Equals(State, "None", StringComparison.OrdinalIgnoreCase);
+    public string ReviewState => HasState ? State : "None";
+    /// <summary>The status model: Review for Accepted/Rejected/Completed/Cancelled, Marked when unset.</summary>
+    public string ReviewModel => HasState ? "Review" : "Marked";
+    /// <summary>Whether this annotation shows up as an entry in the Comments list.</summary>
+    public bool IsCommentEntry => Subtype is 1 or 3 or 9 or 10 or 11 or 12 or 15 && !IsReply && !IsSignature && (!IsStamp || Subtype == 3);
 }
 
 public sealed record AnnotationColor(byte R, byte G, byte B)
