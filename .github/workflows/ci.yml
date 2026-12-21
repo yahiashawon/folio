@@ -47,7 +47,7 @@ jobs:
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tools\build.ps1
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: Folio-windows-x64
           path: |
