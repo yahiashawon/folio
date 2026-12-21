@@ -330,6 +330,65 @@ public sealed class DocumentSession : INotifyPropertyChanged
         await _engine.ExtractPagesAsync(DocumentId, pageIndices, targetPath);
     }
 
+    /// <summary>
+    /// Inserts pages copied from another PDF at <paramref name="insertAt"/> (the index of the first
+    /// inserted page) and returns that index. Pass <c>null</c> indices to insert every page.
+    /// </summary>
+    public async Task<int> InsertPagesFromFileAsync(int insertAt, string sourcePath, string? password = null,
+        IReadOnlyList<int>? pageIndices = null)
+    {
+        EnsureCanAnnotateOrModifyForImport();
+        insertAt = Math.Clamp(insertAt, 0, PageCount);
+        await _engine.InsertPagesFromFileAsync(DocumentId, insertAt, sourcePath, password, pageIndices);
+        await RefreshPagesAsync(clearHistory: true, newCurrentPage: insertAt);
+        return insertAt;
+    }
+
+    /// <summary>Appends every page of another PDF to the end of this document.</summary>
+    public async Task MergeFromFileAsync(string sourcePath, string? password = null)
+    {
+        EnsureCanAnnotateOrModifyForImport();
+        int firstInserted = PageCount;
+        await _engine.AppendDocumentAsync(DocumentId, sourcePath, password);
+        await RefreshPagesAsync(clearHistory: true, newCurrentPage: Math.Clamp(firstInserted, 0, Math.Max(0, PageCount - 1)));
+    }
+
+    private void EnsureCanAnnotateOrModifyForImport()
+    {
+        if (!Info.CanModify && !Info.CanAssemble && !Info.CanAnnotate)
+            throw new PdfException("This document's security settings do not allow changing pages.");
+    }
+
+    /// <summary>Lists the files embedded in the document.</summary>
+    public Task<IReadOnlyList<AttachmentInfo>> GetAttachmentsAsync()
+        => _engine.GetAttachmentsAsync(DocumentId);
+
+    /// <summary>Extracts the attachment at <paramref name="index"/> to <paramref name="targetPath"/>.</summary>
+    public async Task ExtractAttachmentAsync(int index, string targetPath)
+    {
+        await _engine.ExtractAttachmentAsync(DocumentId, index, targetPath);
+    }
+
+    /// <summary>Embeds a file from disk as an attachment. The document must be saved to persist it.</summary>
+    public async Task AddAttachmentAsync(string fileName, string sourcePath, string? description = null)
+    {
+        EnsureCanAnnotate();
+        await _engine.AddAttachmentAsync(DocumentId, fileName, sourcePath, description);
+        IsDirty = true;
+        _annotations.Clear();
+        PageMutated?.Invoke(-1);
+    }
+
+    /// <summary>Removes an embedded file. The document must be saved to persist the change.</summary>
+    public async Task RemoveAttachmentAsync(int index)
+    {
+        EnsureCanAnnotate();
+        await _engine.RemoveAttachmentAsync(DocumentId, index);
+        IsDirty = true;
+        _annotations.Clear();
+        PageMutated?.Invoke(-1);
+    }
+
     private async Task RefreshPagesAsync(bool clearHistory, int? newCurrentPage)
     {
         var pages = await _engine.GetPageInfosAsync(DocumentId);

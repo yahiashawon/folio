@@ -190,6 +190,12 @@ public static class FormFieldType
 
 public sealed record FormFieldOption(int Index, string Label, bool Selected);
 
+/// <summary>An embedded file (attachment) stored in the PDF's embedded-files name tree.</summary>
+public sealed record AttachmentInfo(int Index, string Name, long Size, string Description, string MimeType)
+{
+    public string SizeLabel => Size < 1024 ? $"{Size} B" : Size < 1024 * 1024 ? $"{Size / 1024.0:0.0} KB" : $"{Size / (1024.0 * 1024.0):0.0} MB";
+}
+
 /// <summary>Description of an interactive AcroForm widget field on a page.</summary>
 public sealed record FormFieldInfo(
     int AnnotationIndex, int FieldType, int Flags, string Name, string Value, bool IsChecked,

@@ -7,6 +7,7 @@ using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Media.Effects;
 using System.Windows.Threading;
+using PdfReader.App.Controls;
 using PdfReader.App.Models;
 using PdfReader.App.Printing;
 using PdfReader.App.Services;
@@ -101,6 +102,7 @@ public partial class MainWindow
         TypewriterToggle.IsChecked = _activeTool == ToolKind.Typewriter;
         StampToggle.IsChecked = _activeTool == ToolKind.Stamp;
         FormToggle.IsChecked = _activeTool == ToolKind.Form;
+        MarqueeToggle.IsChecked = _activeTool == ToolKind.MarqueeZoom;
     }
 
     private void MarkupButton_PreviewMouseRightButtonUp(object sender, MouseButtonEventArgs e)
@@ -535,6 +537,8 @@ public partial class MainWindow
 
     // ------------------------------------------------------------------ printing
 
+    private PrintOptions? _lastPrintOptions;
+
     private async Task PrintAsync()
     {
         var s = _active;
@@ -544,9 +548,18 @@ public partial class MainWindow
             await ShowAlertAsync("Printing not allowed", "This document's security settings do not allow printing.");
             return;
         }
+        var start = (_lastPrintOptions?.Clone() ?? new PrintOptions());
+        if (start.LastPage < 0) start.FirstPage = 0;
+        start.FirstPage = Math.Clamp(start.FirstPage, 0, Math.Max(0, s.PageCount - 1));
+        start.LastPage = start.LastPage < 0 ? s.PageCount - 1 : Math.Clamp(start.LastPage, start.FirstPage, Math.Max(0, s.PageCount - 1));
+
+        var chosen = await ShowOverlayAsync<PrintOptions?>(Dialogs.BuildPrintOptions(s.PageCount, s.CurrentPage, start, r => CloseOverlay(r)));
+        if (chosen is null) return;
+        _lastPrintOptions = chosen.Clone();
+
         var dialog = new PrintDialog
         {
-            UserPageRangeEnabled = true,
+            UserPageRangeEnabled = false,
             MinPage = 1,
             MaxPage = (uint)s.PageCount,
             PageRangeSelection = PageRangeSelection.AllPages,
@@ -554,16 +567,11 @@ public partial class MainWindow
         if (dialog.ShowDialog() != true) return;
         try
         {
-            int first = 0, last = s.PageCount - 1;
-            if (dialog.PageRangeSelection == PageRangeSelection.UserPages)
-            {
-                first = Math.Clamp((int)dialog.PageRange.PageFrom - 1, 0, s.PageCount - 1);
-                last = Math.Clamp((int)dialog.PageRange.PageTo - 1, first, s.PageCount - 1);
-            }
             var size = new Size(dialog.PrintableAreaWidth, dialog.PrintableAreaHeight);
-            var paginator = new FolioPrintPaginator(s, size, first, last);
+            var paginator = new FolioPrintPaginator(s, size, chosen);
             dialog.PrintDocument(paginator, $"{s.DisplayTitle} — Folio");
-            ShowToast($"Sent {(last - first + 1 == 1 ? "1 page" : $"{last - first + 1} pages")} to the printer");
+            int sheets = paginator.PageCount;
+            ShowToast(sheets == 1 ? "Sent 1 sheet to the printer" : $"Sent {sheets} sheets to the printer");
         }
         catch (Exception ex)
         {

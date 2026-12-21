@@ -23,7 +23,7 @@ public partial class MainWindow
         if (!_sessions.Contains(s)) return;
         _thumbItems[s] = Enumerable.Range(0, s.PageCount).Select(i => new PageThumbVm(s, i)).ToList();
         if (!ReferenceEquals(_active, s)) return;
-        CloseFind(clearHighlights: true, restoreFocus: false);
+        ResetSearchAfterPageChange();
         _syncingThumb = true;
         try { ThumbnailList.ItemsSource = _thumbItems[s]; }
         finally { _syncingThumb = false; }

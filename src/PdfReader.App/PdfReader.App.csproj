@@ -17,6 +17,7 @@
 
   <ItemGroup>
     <PackageReference Include="WPF-UI" Version="4.3.0" />
+    <PackageReference Include="System.Speech" Version="11.0.1" />
   </ItemGroup>
 
   <ItemGroup>

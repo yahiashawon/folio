@@ -47,6 +47,7 @@ public sealed class DocumentView : FrameworkElement
     private double _zoom = 1.0;
     private double _dipPerPoint = 96.0 / 72.0;
     private ZoomMode _zoomMode = ZoomMode.FitWidth;
+    private PageLayout _pageLayout = PageLayout.Continuous;
     private int _layoutRotation;
     private int _zoomEpoch;
     private int _currentPage;
@@ -59,6 +60,15 @@ public sealed class DocumentView : FrameworkElement
     private double _panStartH, _panStartV;
     private bool _panning;
     private bool _spaceHeld;
+
+    private bool _marqueeDragging;
+    private Point _marqueeStartDoc;
+    private Point _marqueeEndDoc;
+    private int _marqueeStartPage = -1;
+
+    private int _speechPage = -1;
+    private int _speechStart = -1;
+    private int _speechEnd = -1;
 
     private int _selectPage = -1;
     private int _selectAnchor = -1;
@@ -104,6 +114,11 @@ public sealed class DocumentView : FrameworkElement
 
     private ContextMenu? _annotMenu;
 
+    private readonly record struct ViewLocation(int Page, double X, double Y, double Zoom, ZoomMode Mode);
+    private readonly List<ViewLocation> _backHistory = new();
+    private readonly List<ViewLocation> _forwardHistory = new();
+    private bool _restoringHistory;
+
     public DocumentView()
     {
         Focusable = true;
@@ -139,8 +154,17 @@ public sealed class DocumentView : FrameworkElement
     public float InkWidth { get; set; } = 2.0f;
     public double Zoom => _zoom;
     public ZoomMode ZoomMode => _zoomMode;
+    public PageLayout PageLayout => _pageLayout;
     public int CurrentPage => _currentPage;
     public bool HasSelection => _selection is not null && !string.IsNullOrWhiteSpace(SelectedText);
+    /// <summary>The selected page and inclusive character range, when a text selection exists.</summary>
+    public (int Page, int Start, int End)? SelectionBounds
+        => _selection is { } sel && _session is not null && _session.TryGetText(sel.Page, out _) ? (sel.Page, sel.Start, sel.End) : null;
+    public bool CanGoBack => _backHistory.Count > 0;
+    public bool CanGoForward => _forwardHistory.Count > 0;
+    /// <summary>True when the given page is currently laid out on the canvas.</summary>
+    public bool IsPageVisible(int page) => page >= 0 && page < _pageLeft.Length && _pageLeft[page] >= 0;
+    private bool IsTwoPageLayout => _pageLayout is PageLayout.TwoPage or PageLayout.TwoPageCover;
 
     public bool SpaceHeld
     {
@@ -158,6 +182,7 @@ public sealed class DocumentView : FrameworkElement
 
     public event EventHandler? ZoomChanged;
     public event EventHandler? CurrentPageChanged;
+    public event EventHandler? HistoryChanged;
     public event Action<LinkInfo>? LinkActivated;
     public event Action<int, int>? NoteActivated;
     public event Action<int, PdfPoint>? NoteCreateRequested;
@@ -176,7 +201,10 @@ public sealed class DocumentView : FrameworkElement
             _session.PagesChanged -= OnPagesChanged;
         }
         _session = session;
+        _backHistory.Clear();
+        _forwardHistory.Clear();
         ClearInteraction();
+        HistoryChanged?.Invoke(this, EventArgs.Empty);
         ClearAllTiles();
         _annotVersion.Clear();
         _dataLoaded.Clear();
@@ -269,21 +297,77 @@ public sealed class DocumentView : FrameworkElement
     {
         if (_session is null || _pageTop.Length == 0) return;
         page = Math.Clamp(page, 0, _pageTop.Length - 1);
+        if (_pageLayout == PageLayout.SinglePage)
+        {
+            if (EnterSinglePage(page) && _zoomMode != ZoomMode.Custom && _scroll is { ActualWidth: > 100, ActualHeight: > 100 })
+            {
+                double z = ComputeFitZoom(_zoomMode);
+                if (Math.Abs(z - _zoom) > 0.0005)
+                {
+                    _zoomEpoch++;
+                    ClearAllTiles();
+                }
+                _zoom = z;
+                _dipPerPoint = z * 96.0 / 72.0;
+                _session.Zoom = z;
+                RebuildLayout();
+                UpdateLayout();
+                ZoomChanged?.Invoke(this, EventArgs.Empty);
+            }
+            _scroll?.ScrollToHorizontalOffset(0);
+            _scroll?.ScrollToVerticalOffset(0);
+            return;
+        }
+
+        int first = page, last = page;
+        if (IsTwoPageLayout) (first, last) = SpreadFor(page);
         double vh = ViewportHeight;
-        double offset = alignTop ? _pageTop[page] - 14 : _pageTop[page] - Math.Max(0, (vh - _rh[page]) / 2);
+        double rowTop = _pageTop[first];
+        double rowH = _rh[first];
+        double rowLeft = _pageLeft[first], rowRight = _pageLeft[first] + _rw[first];
+        if (last != first)
+        {
+            rowH = Math.Max(rowH, _rh[last]);
+            rowLeft = Math.Min(rowLeft, _pageLeft[last]);
+            rowRight = Math.Max(rowRight, _pageLeft[last] + _rw[last]);
+        }
+        double offset = alignTop ? rowTop - 14 : rowTop - Math.Max(0, (vh - rowH) / 2);
         _scroll?.ScrollToVerticalOffset(Math.Max(0, offset));
         if (_scroll is not null)
         {
-            double targetX = Math.Max(0, _pageLeft[page] - Math.Max(0, (_scroll.ViewportWidth - _rw[page]) / 2));
+            double targetX = Math.Max(0, (rowLeft + rowRight) / 2 - _scroll.ViewportWidth / 2);
             _scroll.ScrollToHorizontalOffset(targetX);
         }
         UpdateCurrentPage();
+    }
+
+    /// <summary>Switches a single-page layout to <paramref name="page"/>; returns true when the displayed page changed.</summary>
+    private bool EnterSinglePage(int page)
+    {
+        page = Math.Clamp(page, 0, Math.Max(0, _pageTop.Length - 1));
+        if (_pageLeft.Length > page && _pageLeft[page] >= 0)
+        {
+            if (_currentPage != page)
+            {
+                _currentPage = page;
+                if (_session is not null) _session.CurrentPage = page;
+                CurrentPageChanged?.Invoke(this, EventArgs.Empty);
+            }
+            return false;
+        }
+        _currentPage = page;
+        if (_session is not null) _session.CurrentPage = page;
+        RebuildLayout();
+        UpdateLayout();
+        CurrentPageChanged?.Invoke(this, EventArgs.Empty);
+        return true;
     }
 
     public void NavigateToPage(int page)
     {
         if (_session is null) return;
         page = Math.Clamp(page, 0, _session.PageCount - 1);
+        if (page != _currentPage) RecordHistory();
         UpdateLayout();
         ScrollToPage(page, alignTop: true);
         InvalidateVisual();
@@ -294,12 +378,16 @@ public sealed class DocumentView : FrameworkElement
     {
         if (_session is null) return;
         page = Math.Clamp(page, 0, _session.PageCount - 1);
+        RecordHistory();
         UpdateLayout();
         if (x is { } nx && y is { } ny && _scroll is not null && ny > 0.02)
         {
+            if (_pageLayout == PageLayout.SinglePage) ScrollToPage(page, alignTop: true);
             var doc = PagePointToDoc(page, Math.Clamp(nx, 0, 1), Math.Clamp(ny, 0, 1));
-            double targetX = Math.Max(0, _pageLeft[page] - Math.Max(0, (_scroll.ViewportWidth - _rw[page]) / 2));
-            _scroll.ScrollToHorizontalOffset(targetX);
+            if (_pageLayout == PageLayout.SinglePage)
+                _scroll.ScrollToHorizontalOffset(Math.Max(0, doc.X - _scroll.ViewportWidth / 2));
+            else
+                _scroll.ScrollToHorizontalOffset(Math.Max(0, _pageLeft[page] - Math.Max(0, (_scroll.ViewportWidth - _rw[page]) / 2)));
             _scroll.ScrollToVerticalOffset(Math.Max(0, doc.Y - 14));
             UpdateCurrentPage();
             InvalidateVisual();
@@ -313,6 +401,8 @@ public sealed class DocumentView : FrameworkElement
     public void ScrollToPoint(int page, double x, double y)
     {
         if (_session is null || page < 0 || page >= _pageTop.Length) return;
+        RecordHistory();
+        if (_pageLayout == PageLayout.SinglePage) ScrollToPage(page, alignTop: true);
         var doc = PagePointToDoc(page, x, y);
         if (_scroll is null) return;
         _scroll.ScrollToHorizontalOffset(Math.Max(0, doc.X - _scroll.ViewportWidth * 0.5));
@@ -404,7 +494,205 @@ public sealed class DocumentView : FrameworkElement
         InvalidateVisual();
     }
 
+    /// <summary>Highlights the word currently being spoken by Read Aloud.</summary>
+    public void SetSpeechHighlight(int page, int startChar, int endChar)
+    {
+        if (page < 0 || startChar < 0 || endChar < startChar)
+        {
+            if (_speechPage < 0) return;
+            _speechPage = -1; _speechStart = -1; _speechEnd = -1;
+        }
+        else
+        {
+            if (_speechPage == page && _speechStart == startChar && _speechEnd == endChar) return;
+            _speechPage = page; _speechStart = startChar; _speechEnd = endChar;
+        }
+        InvalidateVisual();
+    }
+
+    /// <summary>Scrolls just enough to bring a page rectangle (points) comfortably inside the viewport.</summary>
+    public void EnsureVisible(int page, PdfRect rect)
+    {
+        if (_session is null || _scroll is null || page < 0 || page >= _pageTop.Length || _pageLeft[page] < 0) return;
+        var p1 = PagePointToDoc(page, rect.X, rect.Y);
+        var p2 = PagePointToDoc(page, rect.Right, rect.Bottom);
+        var dr = new Rect(Math.Min(p1.X, p2.X), Math.Min(p1.Y, p2.Y), Math.Abs(p2.X - p1.X), Math.Abs(p2.Y - p1.Y));
+        double top = _scroll.VerticalOffset, bottom = top + _scroll.ViewportHeight;
+        double margin = Math.Min(90, Math.Max(24, _scroll.ViewportHeight * 0.14));
+        if (dr.Top < top + margin || dr.Bottom > bottom - margin)
+        {
+            double target = Math.Max(0, dr.Top - _scroll.ViewportHeight * 0.3);
+            _scroll.ScrollToVerticalOffset(target);
+        }
+        double left = _scroll.HorizontalOffset, right = left + _scroll.ViewportWidth;
+        if (dr.Left < left + 16 || dr.Right > right - 16)
+        {
+            double targetX = Math.Max(0, dr.Left - _scroll.ViewportWidth * 0.2);
+            _scroll.ScrollToHorizontalOffset(targetX);
+        }
+    }
+
+    // ------------------------------------------------------------------ navigation history
+
+    private ViewLocation CaptureLocation() => new(_currentPage, _scroll?.HorizontalOffset ?? 0, _scroll?.VerticalOffset ?? 0, _zoom, _zoomMode);
+
+    private void RecordHistory()
+    {
+        if (_restoringHistory || _session is null || _scroll is null) return;
+        var loc = CaptureLocation();
+        if (_backHistory.Count > 0 && _backHistory[^1] == loc) return;
+        _backHistory.Add(loc);
+        if (_backHistory.Count > 60) _backHistory.RemoveAt(0);
+        _forwardHistory.Clear();
+        HistoryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void GoBack()
+    {
+        if (_backHistory.Count == 0 || _session is null) return;
+        var loc = _backHistory[^1];
+        _backHistory.RemoveAt(_backHistory.Count - 1);
+        _forwardHistory.Add(CaptureLocation());
+        RestoreLocation(loc);
+        HistoryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void GoForward()
+    {
+        if (_forwardHistory.Count == 0 || _session is null) return;
+        var loc = _forwardHistory[^1];
+        _forwardHistory.RemoveAt(_forwardHistory.Count - 1);
+        _backHistory.Add(CaptureLocation());
+        RestoreLocation(loc);
+        HistoryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RestoreLocation(ViewLocation loc)
+    {
+        if (_session is null) return;
+        int page = Math.Clamp(loc.Page, 0, Math.Max(0, _session.PageCount - 1));
+        _restoringHistory = true;
+        try
+        {
+            // Restore zoom too, so Back returns from a marquee zoom (or other zoom change) to the previous scale.
+            double targetZoom = Math.Clamp(loc.Zoom, 0.25, 5.0);
+            bool zoomChanged = loc.Mode != _zoomMode || Math.Abs(targetZoom - _zoom) > 0.0005;
+            if (zoomChanged)
+            {
+                _zoom = targetZoom;
+                _zoomMode = loc.Mode;
+                _dipPerPoint = _zoom * 96.0 / 72.0;
+                _session.Zoom = _zoom;
+                _session.ZoomMode = _zoomMode;
+                _zoomEpoch++;
+                ClearAllTiles();
+            }
+            if (_pageLayout == PageLayout.SinglePage)
+            {
+                _currentPage = page;
+                _session.CurrentPage = page;
+                RebuildLayout();
+                UpdateLayout();
+                _scroll?.ScrollToHorizontalOffset(0);
+                _scroll?.ScrollToVerticalOffset(0);
+            }
+            else
+            {
+                RebuildLayout();
+                UpdateLayout();
+                _suppressPageSync = true;
+                try
+                {
+                    _scroll?.ScrollToHorizontalOffset(Math.Max(0, loc.X));
+                    _scroll?.ScrollToVerticalOffset(Math.Max(0, loc.Y));
+                }
+                finally { _suppressPageSync = false; }
+                _currentPage = page;
+                _session.CurrentPage = page;
+            }
+            if (zoomChanged) ZoomChanged?.Invoke(this, EventArgs.Empty);
+            CurrentPageChanged?.Invoke(this, EventArgs.Empty);
+            InvalidateVisual();
+        }
+        finally { _restoringHistory = false; }
+    }
+
+    private void ClearHistory()
+    {
+        if (_backHistory.Count == 0 && _forwardHistory.Count == 0) return;
+        _backHistory.Clear();
+        _forwardHistory.Clear();
+        HistoryChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    /// <summary>Scrolls vertically by the given DIP amount. Returns false when the document end was reached.</summary>
+    public bool AutoScrollBy(double delta)
+    {
+        if (_scroll is null || _session is null) return false;
+        double max = Math.Max(0, _docHeight - _scroll.ViewportHeight);
+        if (delta > 0 && _scroll.VerticalOffset >= max - 0.5) return false;
+        if (delta < 0 && _scroll.VerticalOffset <= 0.5) return false;
+        double next = Math.Clamp(_scroll.VerticalOffset + delta, 0, max);
+        _scroll.ScrollToVerticalOffset(next);
+        return delta > 0 ? next < max - 0.5 : next > 0.5;
+    }
+
+    /// <summary>Changes the page layout (single, continuous, two-page or two-page with cover) and keeps the current page in view.</summary>
+    public void SetPageLayout(PageLayout layout)
+    {
+        if (_pageLayout == layout) return;
+        int page = _currentPage;
+        CancelInteraction();
+        _pageLayout = layout;
+        ClearInteraction();
+        ClearAllTiles();
+        _zoomEpoch++;
+        RebuildLayout();
+        UpdateLayout();
+        if (_session is not null)
+        {
+            if (_zoomMode != ZoomMode.Custom && _scroll is { ActualWidth: > 100, ActualHeight: > 100 })
+            {
+                double z = ComputeFitZoom(_zoomMode);
+                if (Math.Abs(z - _zoom) > 0.0005)
+                {
+                    // A render may already have been queued with the previous scale under the new layout;
+                    // start a fresh tile epoch so those stale tiles can never be drawn into the new rects.
+                    _zoomEpoch++;
+                    ClearAllTiles();
+                }
+                _zoom = z;
+                _dipPerPoint = z * 96.0 / 72.0;
+                _session.Zoom = z;
+                RebuildLayout();
+                UpdateLayout();
+            }
+            ScrollToPage(Math.Clamp(page, 0, _session.PageCount - 1), alignTop: true);
+        }
+        ZoomChanged?.Invoke(this, EventArgs.Empty);
+        InvalidateVisual();
+    }
+
     // ------------------------------------------------------------------ layout helpers
+
+    private const double SpreadGap = 12;
+
+    /// <summary>Returns the first and last page indices of the row containing <paramref name="page"/>.</summary>
+    private (int First, int Last) SpreadFor(int page)
+    {
+        int n = _pageTop.Length;
+        if (n <= 0) return (0, 0);
+        page = Math.Clamp(page, 0, n - 1);
+        if (!IsTwoPageLayout) return (page, page);
+        if (_pageLayout == PageLayout.TwoPageCover)
+        {
+            if (page == 0) return (0, 0);
+            int first = page - ((page - 1) % 2);
+            return (first, Math.Min(n - 1, first + 1));
+        }
+        int start = page - (page % 2);
+        return (start, Math.Min(n - 1, start + 1));
+    }
 
     private void RebuildLayout()
     {
@@ -426,15 +714,68 @@ public sealed class DocumentView : FrameworkElement
             _rh[i] = odd ? uw : uh;
             if (_rw[i] > maxW) maxW = _rw[i];
         }
+
+        if (_pageLayout == PageLayout.SinglePage)
+        {
+            int active = n > 0 ? Math.Clamp(_currentPage, 0, n - 1) : 0;
+            for (int i = 0; i < n; i++) { _pageLeft[i] = -1_000_000; _pageTop[i] = -1_000_000; }
+            if (n > 0)
+            {
+                _docWidth = _rw[active] + 2 * MarginX;
+                _docHeight = _rh[active] + 2 * MarginY;
+                _pageLeft[active] = MarginX;
+                _pageTop[active] = MarginY;
+            }
+            else { _docWidth = 0; _docHeight = 0; }
+            InvalidateMeasure();
+            return;
+        }
+
+        if (IsTwoPageLayout)
+        {
+            // Build rows (single page 0 in cover mode, then pairs) and centre each row.
+            double maxRowW = 0;
+            for (int first = 0; first < n;)
+            {
+                var (_, last) = SpreadFor(first);
+                double rowW = 0;
+                for (int i = first; i <= last; i++) rowW += _rw[i];
+                if (last > first) rowW += SpreadGap;
+                if (rowW > maxRowW) maxRowW = rowW;
+                first = last + 1;
+            }
+            _docWidth = maxRowW + 2 * MarginX;
+            double y = MarginY;
+            for (int first = 0; first < n;)
+            {
+                var (_, last) = SpreadFor(first);
+                double rowW = 0, rowH = 0;
+                for (int i = first; i <= last; i++) { rowW += _rw[i]; rowH = Math.Max(rowH, _rh[i]); }
+                if (last > first) rowW += SpreadGap;
+                double x = Math.Max(0, (_docWidth - rowW) / 2);
+                for (int i = first; i <= last; i++)
+                {
+                    _pageLeft[i] = x;
+                    _pageTop[i] = y;
+                    x += _rw[i] + SpreadGap;
+                }
+                y += rowH + PageGap;
+                first = last + 1;
+            }
+            _docHeight = n > 0 ? y - PageGap + MarginY : 0;
+            InvalidateMeasure();
+            return;
+        }
+
         _docWidth = maxW + 2 * MarginX;
-        double y = MarginY;
+        double cy = MarginY;
         for (int i = 0; i < n; i++)
         {
-            _pageTop[i] = y;
+            _pageTop[i] = cy;
             _pageLeft[i] = Math.Max(0, (_docWidth - _rw[i]) / 2);
-            y += _rh[i] + PageGap;
+            cy += _rh[i] + PageGap;
         }
-        _docHeight = n > 0 ? y - PageGap + MarginY : 0;
+        _docHeight = n > 0 ? cy - PageGap + MarginY : 0;
         InvalidateMeasure();
     }
 
@@ -444,9 +785,31 @@ public sealed class DocumentView : FrameworkElement
         double vw = _scroll is { ActualWidth: > 100 } ? _scroll.ActualWidth : 900;
         double vh = _scroll is { ActualHeight: > 100 } ? _scroll.ActualHeight : 700;
         int page = Math.Clamp(_currentPage, 0, _session.PageCount - 1);
-        var pg = _session.Info.Pages[page];
-        double uw = pg.Width * 96.0 / 72.0, uh = pg.Height * 96.0 / 72.0;
-        if ((_session.ViewRotation & 1) == 1) (uw, uh) = (uh, uw);
+        int n = _session.PageCount;
+        int first = page, last = page;
+        if (IsTwoPageLayout)
+        {
+            if (_pageLayout == PageLayout.TwoPageCover)
+            {
+                if (page == 0) { first = last = 0; }
+                else { first = page - ((page - 1) % 2); last = Math.Min(n - 1, first + 1); }
+            }
+            else
+            {
+                first = page - (page % 2);
+                last = Math.Min(n - 1, first + 1);
+            }
+        }
+        double uw = 0, uh = 0;
+        for (int i = first; i <= last; i++)
+        {
+            var pg = _session.Info.Pages[i];
+            double w = pg.Width * 96.0 / 72.0, h = pg.Height * 96.0 / 72.0;
+            if ((_session.ViewRotation & 1) == 1) (w, h) = (h, w);
+            uw += w;
+            if (h > uh) uh = h;
+        }
+        if (last > first) uw += SpreadGap;
         double availW = Math.Max(80, vw - 2 * MarginX - 16);
         double availH = Math.Max(80, vh - 2 * MarginY - 10);
         double z = mode == ZoomMode.FitPage ? Math.Min(availW / uw, availH / uh) : availW / uw;
@@ -644,11 +1007,16 @@ public sealed class DocumentView : FrameworkElement
     private void UpdateCurrentPage()
     {
         if (_session is null || _pageTop.Length == 0 || _suppressPageSync) return;
+        if (_pageLayout == PageLayout.SinglePage) return;
         double centerY = _scroll is not null ? _scroll.VerticalOffset + _scroll.ViewportHeight * 0.5 : ViewportHeight * 0.5;
         int page = _pageTop.Length - 1;
-        for (int i = 0; i < _pageTop.Length; i++)
+        for (int i = 0; i < _pageTop.Length;)
         {
-            if (centerY <= _pageTop[i] + _rh[i] + PageGap * 0.5) { page = i; break; }
+            int first = i, last = IsTwoPageLayout ? SpreadFor(i).Last : i;
+            double bottom = _pageTop[first] + _rh[first];
+            if (last != first) bottom = Math.Max(bottom, _pageTop[last] + _rh[last]);
+            if (centerY <= bottom + PageGap * 0.5) { page = first; break; }
+            i = last + 1;
         }
         if (page != _currentPage)
         {
@@ -676,7 +1044,7 @@ public sealed class DocumentView : FrameworkElement
             var r = new Rect(_pageLeft[i], _pageTop[i], _rw[i], _rh[i]);
             if (r.IntersectsWith(vp)) visible.Add(i);
         }
-        if (visible.Count == 0) return;
+        if (visible.Count == 0) { DrawMarquee(dc); return; }
 
         var shadow = Res("App.PageShadow", 0x38000000);
         var border = Res("App.PageBorder", 0x1A000000);
@@ -776,6 +1144,7 @@ public sealed class DocumentView : FrameworkElement
 
             RequestPageData(i);
         }
+        DrawMarquee(dc);
     }
 
     private void DrawOverlays(DrawingContext dc, DocumentSession s, int page, PageInfo info, double uw, double uh)
@@ -804,6 +1173,14 @@ public sealed class DocumentView : FrameworkElement
             var selBrush = Res("App.SelectionFill", 0x4A2563EB);
             foreach (var r in BuildRangeRects(text, sel.Start, sel.End, 0.6, 0.5))
                 dc.DrawRoundedRectangle(selBrush, null, ToDip(r), 1.5, 1.5);
+        }
+
+        // Read Aloud word highlight.
+        if (_speechPage == page && s.TryGetText(page, out var speechText))
+        {
+            var speechBrush = new SolidColorBrush(Color.FromArgb(150, 255, 196, 64));
+            foreach (var r in BuildRangeRects(speechText, _speechStart, _speechEnd, 0.8, 0.7))
+                dc.DrawRoundedRectangle(speechBrush, null, ToDip(r), 2.5, 2.5);
         }
 
         // Markup drag preview.
@@ -888,6 +1265,50 @@ public sealed class DocumentView : FrameworkElement
                 dc.DrawRoundedRectangle(Res("App.AccentSubtle", 0x2E2563EB), pen, d, 2, 2);
             }
         }
+    }
+
+    private void DrawMarquee(DrawingContext dc)
+    {
+        if (!_marqueeDragging) return;
+        var r = PdfRect.FromPoints(_marqueeStartDoc.X, _marqueeStartDoc.Y, _marqueeEndDoc.X, _marqueeEndDoc.Y);
+        var rect = new Rect(r.X, r.Y, Math.Max(1, r.Width), Math.Max(1, r.Height));
+        var fill = Res("App.AccentSubtle", 0x242563EB);
+        var pen = new Pen(Res("App.Accent", 0xFF2563EB), 1.5) { DashStyle = new DashStyle(new double[] { 5, 3 }, 0) };
+        dc.DrawRectangle(fill, pen, rect);
+    }
+
+    private void ApplyMarqueeZoom(Point start, Point end, int startPage)
+    {
+        if (_scroll is null || _session is null) return;
+        var r = PdfRect.FromPoints(start.X, start.Y, end.X, end.Y);
+        if (r.Width < 12 || r.Height < 12) return;
+        var center = new Point(r.X + r.Width / 2, r.Y + r.Height / 2);
+        int anchorPage = startPage;
+        if (anchorPage < 0 || anchorPage >= _pageTop.Length)
+        {
+            for (int i = 0; i < _pageTop.Length; i++)
+            {
+                if (center.Y >= _pageTop[i] && center.Y <= _pageTop[i] + _rh[i]) { anchorPage = i; break; }
+            }
+        }
+        if (anchorPage < 0) return;
+        var anchorPdf = DocToClampedPagePoint(anchorPage, center);
+        double vw = Math.Max(100, _scroll.ViewportWidth), vh = Math.Max(100, _scroll.ViewportHeight);
+        double target = _zoom * Math.Min(vw / r.Width, vh / r.Height);
+        target = Math.Clamp(target, 0.25, 5.0);
+        if (Math.Abs(target - _zoom) < 0.002) target = Math.Min(5.0, _zoom * 1.25);
+        RecordHistory();
+        ApplyZoom(target, ZoomMode.Custom);
+        UpdateLayout();
+        // Recompute the anchor in the new layout; use the anchor page even if the view is in a spread.
+        if (anchorPage < _pageTop.Length)
+        {
+            var nd = PagePointToDoc(anchorPage, anchorPdf.X, anchorPdf.Y);
+            _scroll.ScrollToHorizontalOffset(Math.Max(0, nd.X - vw / 2));
+            _scroll.ScrollToVerticalOffset(Math.Max(0, nd.Y - vh / 2));
+        }
+        UpdateCurrentPage();
+        InvalidateVisual();
     }
 
     private Rect ToDip(PdfRect r) => new(r.X * _dipPerPoint, r.Y * _dipPerPoint, Math.Max(0.1, r.Width * _dipPerPoint), Math.Max(0.1, r.Height * _dipPerPoint));
@@ -1039,6 +1460,7 @@ public sealed class DocumentView : FrameworkElement
         if (s is null) return;
         // While the new layout is being built the ScrollViewer still reports the old offset, and a
         // transient ScrollChanged would otherwise promote the wrong page into the session.
+        ClearHistory();
         int targetPage = Math.Clamp(s.CurrentPage, 0, Math.Max(0, s.PageCount - 1));
         _suppressPageSync = true;
         try
@@ -1279,6 +1701,17 @@ public sealed class DocumentView : FrameworkElement
         bool onPage = TryDocToPage(doc, out int page, out Point unrotDip);
         var pt = onPage ? new PdfPoint(unrotDip.X / _dipPerPoint, unrotDip.Y / _dipPerPoint) : default;
 
+        if (ActiveTool == ToolKind.MarqueeZoom && !SpaceHeld)
+        {
+            _marqueeDragging = true;
+            _marqueeStartDoc = doc;
+            _marqueeEndDoc = doc;
+            _marqueeStartPage = onPage ? page : -1;
+            CaptureMouse();
+            e.Handled = true;
+            return;
+        }
+
         // The Hand tool still lets you click links and form fields; drag anywhere else to pan.
         if (SpaceHeld || (ActiveTool == ToolKind.Hand && !(onPage && (TryHitWidget(page, pt, out _) || TryHitLink(page, pt, out _)))))
         {
@@ -1470,6 +1903,13 @@ public sealed class DocumentView : FrameworkElement
         if (s is null) return;
         var winPos = e.GetPosition(this);
 
+        if (_marqueeDragging && e.LeftButton == MouseButtonState.Pressed)
+        {
+            _marqueeEndDoc = winPos;
+            InvalidateVisual();
+            return;
+        }
+
         if (_panning && _scroll is not null)
         {
             var cur = e.GetPosition(_scroll);
@@ -1599,6 +2039,7 @@ public sealed class DocumentView : FrameworkElement
                 ToolKind.Typewriter => Cursors.IBeam,
                 ToolKind.Stamp => Cursors.Cross,
                 ToolKind.Form => Cursors.Arrow,
+                ToolKind.MarqueeZoom => Cursors.Cross,
                 _ => Cursors.IBeam,
             };
         }
@@ -1610,6 +2051,19 @@ public sealed class DocumentView : FrameworkElement
         base.OnMouseUp(e);
         var s = _session;
         if (s is null) { ReleaseMouseCapture(); return; }
+
+        if (_marqueeDragging)
+        {
+            var start = _marqueeStartDoc;
+            var end = e.GetPosition(this);
+            int startPage = _marqueeStartPage;
+            _marqueeDragging = false;
+            _marqueeStartPage = -1;
+            ReleaseMouseCapture();
+            InvalidateVisual();
+            ApplyMarqueeZoom(start, end, startPage);
+            return;
+        }
 
         if (_panning)
         {
@@ -1911,6 +2365,8 @@ public sealed class DocumentView : FrameworkElement
         _hoverLink = null; _hoverLinkPage = -1; _hoverAnnotIndex = -1; _hoverAnnotPage = -1;
         _hoverWidgetPage = -1; _hoverWidgetIndex = -1;
         _panning = false;
+        _marqueeDragging = false;
+        _marqueeStartPage = -1;
         if (IsMouseCaptured) ReleaseMouseCapture();
         if (_annotMenu is { IsOpen: true }) _annotMenu.IsOpen = false;
         InvalidateVisual();

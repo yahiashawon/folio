@@ -78,6 +78,11 @@ public partial class MainWindow : FluentWindow
 
         UpdateThemeUi();
         UpdateTitleBarLayout();
+        Closed += (_, _) =>
+        {
+            try { _speech.Dispose(); } catch { }
+            _autoScrollTimer.Stop();
+        };
     }
 
     // ------------------------------------------------------------------ window lifecycle
@@ -85,14 +90,16 @@ public partial class MainWindow : FluentWindow
     private void Window_Loaded(object sender, RoutedEventArgs e)
     {
         var settings = AppState.Current.Settings;
-        _sidebarTab = settings.SidebarTab == 0 ? 0 : 1;
+        _sidebarTab = Math.Clamp(settings.SidebarTab, 0, 2);
         _sidebarWidth = Math.Clamp(settings.SidebarWidth, 200, 440);
         _loaded = true;
         InitializeToolTimers();
         InitializeSearchTimers();
         ThumbnailList.ContextMenuOpening += ThumbnailList_ContextMenuOpening;
+        InitializeViewEnhancements();
 
         if (_sidebarTab == 0) OutlineTabButton.IsChecked = true;
+        else if (_sidebarTab == 2) ResultsTabButton.IsChecked = true;
         else ThumbnailTabButton.IsChecked = true;
         ApplySidebarTab();
         SetSidebarVisible(settings.SidebarVisible, persist: false);
@@ -106,7 +113,7 @@ public partial class MainWindow : FluentWindow
     private void Window_StateChanged(object? sender, EventArgs e)
     {
         UpdateTitleBarLayout();
-        if (_loaded && WindowState != WindowState.Minimized && !_forceClose)
+        if (_loaded && !_readMode && WindowState != WindowState.Minimized && !_forceClose)
         {
             AppState.Current.Settings.WindowMaximized = WindowState == WindowState.Maximized;
         }
@@ -142,6 +149,9 @@ public partial class MainWindow : FluentWindow
         _closeInProgress = true;
         try
         {
+            StopReadAloud(silent: true);
+            StopAutoScroll(silent: true);
+            if (_readMode) ExitReadMode();
             for (int i = _sessions.Count - 1; i >= 0; i--)
             {
                 if (i >= _sessions.Count) continue;
@@ -170,6 +180,7 @@ public partial class MainWindow : FluentWindow
 
     private void SaveWindowState()
     {
+        if (_readMode) return;
         var settings = AppState.Current.Settings;
         settings.WindowMaximized = WindowState == WindowState.Maximized;
         if (WindowState == WindowState.Normal)
@@ -274,7 +285,9 @@ public partial class MainWindow : FluentWindow
         if (session is null && _active is null && DocView.Session is null) { UpdateAllUi(); return; }
 
         _active = session;
-        CloseFind(clearHighlights: true, restoreFocus: false);
+        StopReadAloud(silent: true);
+        StopAutoScroll(silent: true);
+        OnSessionActivatedForSearch();
         DocView.ActiveTool = _activeTool;
         DocView.SetSession(session);
 
@@ -355,7 +368,7 @@ public partial class MainWindow : FluentWindow
     private void SidebarTab_Checked(object sender, RoutedEventArgs e)
     {
         if (!_loaded) return;
-        _sidebarTab = OutlineTabButton.IsChecked == true ? 0 : 1;
+        _sidebarTab = OutlineTabButton.IsChecked == true ? 0 : ResultsTabButton.IsChecked == true ? 2 : 1;
         ApplySidebarTab();
         AppState.Current.Settings.SidebarTab = _sidebarTab;
         AppState.Current.Save();
@@ -365,12 +378,16 @@ public partial class MainWindow : FluentWindow
     {
         if (OutlineList is null) return;
         bool outline = _sidebarTab == 0;
+        bool thumbs = _sidebarTab == 1;
+        bool results = _sidebarTab == 2;
         OutlineList.Visibility = outline ? Visibility.Visible : Visibility.Collapsed;
-        ThumbnailList.Visibility = outline ? Visibility.Collapsed : Visibility.Visible;
+        ThumbnailList.Visibility = thumbs ? Visibility.Visible : Visibility.Collapsed;
+        ResultsList.Visibility = results ? Visibility.Visible : Visibility.Collapsed;
         bool hasOutline = outline && _active is not null && _outlineItems.TryGetValue(_active, out var items) && items.Count > 0;
-        bool showEmpty = outline && _active is not null && !hasOutline;
-        OutlineEmptyText.Visibility = showEmpty ? Visibility.Visible : Visibility.Collapsed;
-        if (!outline && _active is not null)
+        bool showOutlineEmpty = outline && _active is not null && !hasOutline;
+        OutlineEmptyText.Visibility = showOutlineEmpty ? Visibility.Visible : Visibility.Collapsed;
+        ResultsEmptyText.Visibility = results && ResultsList.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        if (thumbs && _active is not null)
         {
             _syncingThumb = true;
             try { ThumbnailList.SelectedIndex = Math.Clamp(_active.CurrentPage, 0, Math.Max(0, _active.PageCount - 1)); }
@@ -578,6 +595,7 @@ public partial class MainWindow : FluentWindow
         UpdateToolUi();
         UpdateZoomUi();
         UpdateStatusBar();
+        UpdateHistoryUi();
         bool hasDocs = _sessions.Count > 0;
         ContentGrid.Visibility = hasDocs ? Visibility.Visible : Visibility.Collapsed;
         WelcomePanel.Visibility = hasDocs ? Visibility.Collapsed : Visibility.Visible;
@@ -849,6 +867,9 @@ public partial class MainWindow : FluentWindow
                 case Key.W: e.Handled = true; if (_active is not null) _ = CloseSessionWithPromptAsync(_active); return;
                 case Key.Tab: e.Handled = true; CycleTab(shift ? -1 : 1); return;
                 case Key.F: e.Handled = true; OpenFind(); return;
+                case Key.L: e.Handled = true; ToggleReadMode(); return;
+                case Key.H when shift: e.Handled = true; ToggleAutoScroll(); return;
+                case Key.V when shift: e.Handled = true; ToggleReadAloud(); return;
                 case Key.G: e.Handled = true; _ = GoToPageAsync(); return;
                 case Key.D: e.Handled = true; _ = ShowPropertiesAsync(); return;
                 case Key.Z:
@@ -880,7 +901,14 @@ public partial class MainWindow : FluentWindow
             }
             return;
         }
-        if (alt) return;
+        if (alt)
+        {
+            // With Alt held WPF reports the real key in SystemKey (e.Key is Key.System).
+            var sysKey = e.Key == Key.System ? e.SystemKey : e.Key;
+            if (!ctrl && sysKey == Key.Left) { e.Handled = true; DocView.GoBack(); }
+            else if (!ctrl && sysKey == Key.Right) { e.Handled = true; DocView.GoForward(); }
+            return;
+        }
 
         if (e.Key == Key.F1)
         {
@@ -913,11 +941,15 @@ public partial class MainWindow : FluentWindow
         switch (e.Key)
         {
             case Key.Escape:
-                if (_findOpen) { CloseFind(clearHighlights: true); e.Handled = true; }
+                if (StopReadAloudIfActive()) { e.Handled = true; }
+                else if (_autoScrollActive) { StopAutoScroll(); e.Handled = true; }
+                else if (_findOpen) { CloseFind(clearHighlights: true); e.Handled = true; }
+                else if (_readMode) { ExitReadMode(); e.Handled = true; }
                 else if (DocView.HasSelection) { DocView.ClearSelection(); e.Handled = true; }
                 else if (_activeTool != ToolKind.Select) { SetActiveTool(ToolKind.Select); e.Handled = true; }
                 break;
             case Key.V: SetActiveTool(ToolKind.Select); e.Handled = true; break;
+            case Key.Z: SetActiveTool(_activeTool == ToolKind.MarqueeZoom ? ToolKind.Select : ToolKind.MarqueeZoom); e.Handled = true; break;
             case Key.H: SetActiveTool(ToolKind.Hand); e.Handled = true; break;
             case Key.M: SetActiveTool(ToolKind.Highlight); e.Handled = true; break;
             case Key.U: SetActiveTool(ToolKind.Underline); e.Handled = true; break;

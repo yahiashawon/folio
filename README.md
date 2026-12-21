@@ -20,11 +20,13 @@ A calm, focused PDF reader and annotator for Windows — built with WPF on .NET 
 
 - **Open source** — released under the MIT License; the complete source code lives in this repository.
 - **Fluent shell** — Mica window, tabs in the title bar, command bar, collapsible sidebar (Outline and Thumbnails), status bar, toast notifications, light / dark / follow-system themes, per-monitor DPI awareness, reduced-clutter welcome screen with recent files.
-- **Fast, accurate rendering** — PDFium with tiled, cached page rendering, smooth zoom (buttons, slider, presets, `Ctrl` + wheel around the pointer), Fit width / Fit page / Actual size, view rotation, and high-quality printing (200 DPI, page ranges).
-- **Reading tools** — text selection and copy, full-document search with highlighted hits and snippets, clickable internal links and web links, and outline navigation that lands on the exact destination point.
+- **Fast, accurate rendering** — PDFium with tiled, cached page rendering, smooth zoom (buttons, slider, presets, `Ctrl` + wheel around the pointer, and marquee zoom with `Z`), Fit width / Fit page / Actual size, view rotation, and high-quality printing (page ranges, copies, 2–16-up N-up, and booklet imposition).
+- **Comfortable reading** — page layouts (Continuous, Single page, Two pages, Two pages with cover), a full-screen Read mode, hands-free Auto-scroll, Read Aloud with Windows speech voices that highlights and follows the spoken word across pages, and Back / Forward history that restores pages, scroll positions and zoom levels.
+- **Reading tools** — text selection and copy, full-document search with highlighted hits and snippets (match case, whole words, all open documents, bookmarks, and a persistent Results tab), clickable internal links and web links, and outline navigation that lands on the exact destination point.
 - **Annotation tools** — highlight, underline, strikeout, ink (freehand drawing with colour and stroke-width palettes), typewriter (FreeText with colour, size and line breaks), stamps (a palette of ready-made labels), sticky notes, and eraser. Right-click any annotation to edit its text, recolour it in place (colour submenu), or delete it. Unlimited undo/redo per tab, dirty-state tracking, and native PDF annotations that survive save and reopen.
 - **Form filling** — click AcroForm text fields, checkboxes, radio buttons and choice lists to fill them in; values and appearances are saved back into the PDF. Signature fields are not supported and say so.
-- **Page operations** — right-click a thumbnail to rotate a page clockwise / counter-clockwise (persisted in the file), move it up or down, insert a blank page before or after it, extract selected pages to a new PDF, or delete it after a confirmation prompt.
+- **Page operations** — right-click a thumbnail to rotate a page clockwise / counter-clockwise (persisted in the file), move it up or down, insert a blank page before or after it, extract selected pages to a new PDF, or delete it after a confirmation prompt. The More menu adds **Insert pages from file…** (pick a page range and where it lands) and **Merge PDF…** (append the pages of one or more files, with password prompts for protected sources).
+- **Export and attachments** — export the text of all or a page range to `.txt`, or export pages as PNG / JPEG images at 72–600 DPI with annotations baked in; view, add, extract and remove embedded file attachments from the More menu.
 - **Real PDF documents** — open password-protected files, respect permission restrictions, save in place (with automatic `.folio-backup`) or save a copy under a new name.
 - **Multiple tabs, one window** — open several documents at once, switch with `Ctrl+Tab`, close with a save / discard / cancel prompt for unsaved changes. Opening another PDF while Folio is running forwards it to the existing window as a new tab.
 - **Installable** — per-user installer (no admin rights) shipping a single self-contained `Folio.exe`, Start Menu shortcut, optional desktop shortcut, optional `.pdf` association, and a clean uninstaller.
@@ -38,7 +40,7 @@ Each release also provides the standalone single-file `Folio.exe` and `SHA256SUM
 To install a copy you built locally:
 
 ```
-dist\Folio-Setup-1.0.0.exe
+dist\Folio-Setup-1.1.0.exe
 ```
 
 - Installs to `%LocalAppData%\Programs\Folio` for the current user.
@@ -51,7 +53,7 @@ dist\Folio-Setup-1.0.0.exe
 Unattended install / uninstall:
 
 ```powershell
-Folio-Setup-1.0.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART [/TASKS="desktopicon,pdfassoc"]
+Folio-Setup-1.1.0.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART [/TASKS="desktopicon,pdfassoc"]
 & "$env:LOCALAPPDATA\Programs\Folio\unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART
 ```
 
@@ -86,14 +88,17 @@ dotnet test tests\PdfReader.Tests
 | Find, then next / previous hit | `Ctrl+F`, `Enter` / `Shift+Enter` or `F3` / `Shift+F3` |
 | Go to page / Document properties | `Ctrl+G` / `Ctrl+D` |
 | Zoom in / out, Actual size, Fit width, Fit page | `Ctrl++` / `Ctrl+-`, `Ctrl+1`, `Ctrl+2`, `Ctrl+0` |
-| Zoom around the pointer | `Ctrl` + mouse wheel |
+| Zoom around the pointer / Marquee zoom tool | `Ctrl` + mouse wheel / `Z` |
+| Go back / forward in view history | `Alt+Left` / `Alt+Right` |
 | Rotate view clockwise / counter-clockwise | `Ctrl+R` / `Ctrl+Shift+R` |
+| Read mode (full screen) / Auto-scroll | `Ctrl+L` / `Ctrl+Shift+H` |
+| Read aloud from selection or current page (pause / resume) | `Ctrl+Shift+V` |
 | Undo / Redo / Copy selection | `Ctrl+Z` / `Ctrl+Y` / `Ctrl+C` |
-| Tools: Select, Hand, Highlight, Underline, Strikeout, Ink, Note, Erase | `V`, `H`, `M`, `U`, `S`, `P`, `I`, `N`, `E` |
+| Tools: Select, Hand, Highlight, Underline, Strikeout, Ink, Note, Erase | `V`, `H`, `M`, `U`, `S`, `P`, `N`, `E` |
 | Tools: Typewriter, Stamp, Form | `T`, `K`, `F` |
 | Pan with any tool | Hold `Space` and drag, or middle-drag |
 | Scroll / page / arrows | Wheel, `Page Up` / `Page Down`, `↑` `↓`, `Home` / `End`, `Ctrl+Home` / `Ctrl+End` |
-| Back to Select tool / close dialog or find | `Esc` |
+| Stop reading aloud, auto-scroll or read mode; close find; back to Select tool; close dialog | `Esc` |
 | Keyboard shortcuts help | `F1` |
 
 Typewriter text: drag a box with `T`, or click the page to place a default-size box. In the text dialog `Enter` starts a new line and `Ctrl+Enter` saves. Click a typewriter box or note with the Select tool to edit it. Right-click an annotation for **Edit**, **Colour** (submenu with swatches) and **Delete**; right-click a thumbnail for the page operations above.
@@ -121,7 +126,7 @@ LICENSE                   Project license (MIT)
 
 ## Tests
 
-`tools\build.ps1` runs 15 xUnit tests covering rendering, text extraction and search, outlines/links/forms, rotated pages, encryption and permissions, annotation round-trips (markup, ink colour and geometry, notes under save/reopen/second save), typewriter text add/edit/recolour, stamps (linked label + frame pair), in-place recolouring of markup and ink, AcroForm filling that survives save, page operations (insert blank, move, persistent rotate, delete), page-operation guards and extraction, and Save As leaving the original untouched.
+`tools\build.ps1` runs 22 xUnit tests covering rendering, text extraction and search, outlines/links/forms, rotated pages, encryption and permissions, annotation round-trips (markup, ink colour and geometry, notes under save/reopen/second save), typewriter text add/edit/recolour, stamps (linked label + frame pair), in-place recolouring of markup and ink, AcroForm filling that survives save, page operations (insert blank, move, persistent rotate, delete), page-operation guards and extraction, Save As leaving the original untouched, N-up and booklet imposition, text export with Windows line endings, inserting pages from another file and appending all pages, adding/listing/extracting/replacing/removing attachments and persisting them, and page-image rendering at export scales.
 
 ## Known limitations
 
@@ -131,6 +136,8 @@ LICENSE                   Project license (MIT)
 - **Typewriter layout**: multi-line text relies on PDFium's appearance generation. Word wrapping is automatic inside the box, but very long text may not auto-shrink to fit; use a larger box or edit the text if it overflows.
 - **Page operations and history**: rotating a page keeps undo history; inserting, moving, deleting and extracting clear the annotation undo history for that tab. Extraction writes a new PDF and never modifies the open document.
 - **Permissions**: annotations, form filling and page operations are disabled when the PDF's security settings do not permit them.
+- **Read aloud and export**: Read aloud uses the Windows SAPI voices installed on the machine and the default audio output; pages without a text layer (scans) are skipped and need OCR (planned for v2.1). Image export renders through PDFium at 72–600 DPI and writes PNG or JPEG files into a folder you choose.
+- **Printing**: N-up and booklet imposition are applied to vector pages before handing the job to the Windows print dialog; a physical or virtual printer must be installed.
 
 ## Contributing
 

@@ -485,4 +485,45 @@ internal static unsafe class PdfNative
     [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
     public static extern void FPDF_FFLDraw(IntPtr formHandle, IntPtr bitmap, IntPtr page, int startX, int startY,
         int sizeX, int sizeY, int rotate, int flags);
+
+    // ---- Embedded files (attachments) ----
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int FPDFDoc_GetAttachmentCount(IntPtr document);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr FPDFDoc_GetAttachment(IntPtr document, int index);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern IntPtr FPDFDoc_AddAttachment(IntPtr document, byte[] nameUtf16);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int FPDFDoc_DeleteAttachment(IntPtr document, int index);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint FPDFAttachment_GetName(IntPtr attachment, byte[]? buffer, uint buflen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int FPDFAttachment_HasKey(IntPtr attachment, byte[] keyUtf8);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint FPDFAttachment_GetStringValue(IntPtr attachment, byte[] keyUtf8, byte[]? buffer, uint buflen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int FPDFAttachment_SetStringValue(IntPtr attachment, byte[] keyUtf8, byte[] valueUtf16);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint FPDFAttachment_GetDescription(IntPtr attachment, byte[]? buffer, uint buflen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int FPDFAttachment_SetDescription(IntPtr attachment, byte[] valueUtf16);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int FPDFAttachment_SetFile(IntPtr attachment, IntPtr document, byte[] contents, uint len);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern int FPDFAttachment_GetFile(IntPtr attachment, IntPtr buffer, uint buflen, out uint outBuflen);
+
+    [DllImport(Dll, CallingConvention = CallingConvention.Cdecl)]
+    public static extern uint FPDFAttachment_GetSubtype(IntPtr attachment, byte[]? buffer, uint buflen);
 }

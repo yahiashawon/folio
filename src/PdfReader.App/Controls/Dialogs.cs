@@ -17,7 +17,7 @@ using FluentWindow = Wpf.Ui.Controls.FluentWindow;
 namespace PdfReader.App.Controls;
 
 /// <summary>Builders for the in-window modal dialogs. Every dialog reports its result through a callback.</summary>
-public static class Dialogs
+public static partial class Dialogs
 {
     // ------------------------------------------------------------------ small element helpers
 
@@ -303,37 +303,217 @@ public static class Dialogs
     // ------------------------------------------------------------------ settings
 
     public static FrameworkElement BuildSettings(ThemePreference theme, ZoomMode defaultZoom,
-        Action<ThemePreference> onTheme, Action<ZoomMode> onZoom, Action close)
+        Action<ThemePreference> onTheme, Action<ZoomMode> onZoom, Action close,
+        PageLayout defaultLayout = PageLayout.Continuous, Action<PageLayout>? onLayout = null,
+        double autoScrollSpeed = 42, Action<double>? onAutoScrollSpeed = null,
+        IReadOnlyList<VoiceOption>? voices = null, string speechVoice = "", int speechRate = 0, int speechVolume = 100,
+        Action<string>? onVoice = null, Action<int>? onRate = null, Action<int>? onVolume = null)
     {
-        var root = new StackPanel { MinWidth = 500 };
+        if (!Enum.IsDefined(typeof(PageLayout), defaultLayout)) defaultLayout = PageLayout.Continuous;
+        var root = new StackPanel { MinWidth = 520 };
         root.Children.Add(Title("Settings"));
         root.Children.Add(Body("Preferences are saved automatically and apply to every window.", 6));
 
-        root.Children.Add(SectionHeader("Appearance", 22));
+        var inner = new StackPanel();
+
+        inner.Children.Add(SectionHeader("Appearance", 14));
         var themeRow = new UniformGrid { Columns = 3 };
         themeRow.Children.Add(ThemeCard("System", SymbolRegular.Desktop20, "System", theme == ThemePreference.System, () => onTheme(ThemePreference.System)));
         themeRow.Children.Add(ThemeCard("Light", SymbolRegular.WeatherSunny20, "Light", theme == ThemePreference.Light, () => onTheme(ThemePreference.Light)));
         themeRow.Children.Add(ThemeCard("Dark", SymbolRegular.WeatherMoon20, "Dark", theme == ThemePreference.Dark, () => onTheme(ThemePreference.Dark)));
         foreach (FrameworkElement c in themeRow.Children) c.Margin = new Thickness(0, 0, 8, 0);
-        root.Children.Add(themeRow);
-        root.Children.Add(Body("System follows your Windows light or dark mode.", 8));
+        inner.Children.Add(themeRow);
+        inner.Children.Add(Body("System follows your Windows light or dark mode.", 4));
 
-        root.Children.Add(SectionHeader("Default zoom for new tabs", 22));
+        inner.Children.Add(SectionHeader("Default zoom for new tabs", 18));
         var zoomRow = new StackPanel { Orientation = Orientation.Horizontal };
         zoomRow.Children.Add(ZoomPill("Fit width", ZoomMode.FitWidth, defaultZoom, onZoom));
         zoomRow.Children.Add(ZoomPill("Fit page", ZoomMode.FitPage, defaultZoom, onZoom));
         zoomRow.Children.Add(ZoomPill("Actual size (100%)", ZoomMode.Custom, defaultZoom, onZoom));
-        root.Children.Add(zoomRow);
+        inner.Children.Add(zoomRow);
 
-        root.Children.Add(SectionHeader("About this app", 22));
+        inner.Children.Add(SectionHeader("Page layout", 18));
+        var layoutRow = new WrapPanel();
+        foreach (var (label, layout) in new[]
+                 {
+                     ("Continuous", PageLayout.Continuous),
+                     ("Single page", PageLayout.SinglePage),
+                     ("Two pages", PageLayout.TwoPage),
+                     ("Two pages with cover", PageLayout.TwoPageCover),
+                 })
+        {
+            var lay = layout;
+            var rb = new RadioButton
+            {
+                Content = label,
+                GroupName = "FolioSettingsLayout",
+                IsChecked = defaultLayout == lay,
+                Margin = new Thickness(0, 0, 8, 8),
+            }.Style<RadioButton>("RadioPill");
+            rb.Checked += (_, _) => onLayout?.Invoke(lay);
+            layoutRow.Children.Add(rb);
+        }
+        inner.Children.Add(layoutRow);
+        inner.Children.Add(Body("Applies to the open tab and to new tabs.", 0));
+
+        inner.Children.Add(SectionHeader("Auto-scroll & Read Aloud", 18));
+        var reading = new StackPanel();
+
+        var speedValue = new TextBlock
+        {
+            Text = $"{Math.Clamp(autoScrollSpeed, 10, 200):0} px/s",
+            FontSize = 12,
+            Width = 74,
+            TextAlignment = TextAlignment.Right,
+        };
+        speedValue.SetResourceReference(TextBlock.ForegroundProperty, "App.TextSecondary");
+        var speedSlider = new Slider
+        {
+            Minimum = 10,
+            Maximum = 200,
+            Value = Math.Clamp(autoScrollSpeed, 10, 200),
+            Width = 240,
+            SmallChange = 5,
+            LargeChange = 20,
+        }.Style<Slider>("ZoomSlider");
+        speedSlider.ValueChanged += (_, e) =>
+        {
+            double v = Math.Round(e.NewValue);
+            speedValue.Text = $"{v:0} px/s";
+            onAutoScrollSpeed?.Invoke(v);
+        };
+        reading.Children.Add(SettingRow("Speed", speedSlider, speedValue));
+
+        var voiceWrap = new WrapPanel();
+        var rbDefaultVoice = new RadioButton
+        {
+            Content = "System default",
+            GroupName = "FolioSpeechVoice",
+            IsChecked = string.IsNullOrWhiteSpace(speechVoice),
+            Margin = new Thickness(0, 0, 8, 6),
+        }.Style<RadioButton>("RadioPill");
+        rbDefaultVoice.Checked += (_, _) => onVoice?.Invoke("");
+        voiceWrap.Children.Add(rbDefaultVoice);
+        if (voices is not null)
+        {
+            foreach (var v in voices)
+            {
+                string name = v.Name;
+                var rb = new RadioButton
+                {
+                    Content = v.Label,
+                    GroupName = "FolioSpeechVoice",
+                    IsChecked = string.Equals(speechVoice, name, StringComparison.OrdinalIgnoreCase),
+                    Margin = new Thickness(0, 0, 8, 6),
+                }.Style<RadioButton>("RadioPill");
+                rb.Checked += (_, _) => onVoice?.Invoke(name);
+                voiceWrap.Children.Add(rb);
+            }
+        }
+        reading.Children.Add(SettingRow("Voice", voiceWrap, null, alignTop: true));
+
+        int rate = Math.Clamp(speechRate, -10, 10);
+        var rateValue = new TextBlock { Text = RateLabel(rate), FontSize = 12, Width = 86, TextAlignment = TextAlignment.Right };
+        rateValue.SetResourceReference(TextBlock.ForegroundProperty, "App.TextSecondary");
+        var rateSlider = new Slider
+        {
+            Minimum = -10,
+            Maximum = 10,
+            Value = rate,
+            Width = 240,
+            TickFrequency = 1,
+            IsSnapToTickEnabled = true,
+            SmallChange = 1,
+            LargeChange = 2,
+        }.Style<Slider>("ZoomSlider");
+        rateSlider.ValueChanged += (_, e) =>
+        {
+            int v = (int)Math.Round(e.NewValue);
+            rateValue.Text = RateLabel(v);
+            onRate?.Invoke(v);
+        };
+        reading.Children.Add(SettingRow("Rate", rateSlider, rateValue));
+
+        int volume = Math.Clamp(speechVolume, 0, 100);
+        var volumeValue = new TextBlock { Text = $"{volume}%", FontSize = 12, Width = 74, TextAlignment = TextAlignment.Right };
+        volumeValue.SetResourceReference(TextBlock.ForegroundProperty, "App.TextSecondary");
+        var volumeSlider = new Slider
+        {
+            Minimum = 0,
+            Maximum = 100,
+            Value = volume,
+            Width = 240,
+            TickFrequency = 5,
+            IsSnapToTickEnabled = true,
+            SmallChange = 5,
+            LargeChange = 10,
+        }.Style<Slider>("ZoomSlider");
+        volumeSlider.ValueChanged += (_, e) =>
+        {
+            int v = (int)Math.Round(e.NewValue);
+            volumeValue.Text = $"{v}%";
+            onVolume?.Invoke(v);
+        };
+        reading.Children.Add(SettingRow("Volume", volumeSlider, volumeValue));
+
+        var speechHint = "Read Aloud speaks with the Windows voices installed on this PC. Add more voices in Windows Settings → Time & language → Speech.";
+        if (voices is null || voices.Count == 0)
+            speechHint = "No Windows speech voices were found. Install one in Windows Settings → Time & language → Speech to use Read Aloud.";
+        reading.Children.Add(Hint(speechHint, 4));
+        inner.Children.Add(Card(reading));
+
+        inner.Children.Add(SectionHeader("About this app", 14));
         var info = Card(FieldGrid(
             ("Application", $"Folio {AppVersion()}"),
             ("PDF engine", "PDFium (BSD-3-Clause)"),
             ("Interface", "WPF · .NET 10 · WPF-UI")));
-        root.Children.Add(info);
+        inner.Children.Add(info);
+
+        var scroll = new ScrollViewer
+        {
+            MaxHeight = 580,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            Margin = new Thickness(-4, 10, -10, 0),
+            Padding = new Thickness(4, 0, 10, 0),
+            Focusable = false,
+        };
+        scroll.Content = inner;
+        root.Children.Add(scroll);
 
         root.Children.Add(ButtonRow(Btn("Done", "PrimaryButton", close, isDefault: true)));
         return root;
+    }
+
+    private static string RateLabel(int rate) => rate == 0 ? "Normal" : rate > 0 ? $"Faster (+{rate})" : $"Slower ({rate})";
+
+    private static Grid SettingRow(string label, FrameworkElement control, FrameworkElement? valueText, bool alignTop = false)
+    {
+        var g = new Grid { Margin = new Thickness(0, 0, 0, 10) };
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(76) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        g.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        var l = new TextBlock
+        {
+            Text = label,
+            FontSize = 12.5,
+            VerticalAlignment = alignTop ? VerticalAlignment.Top : VerticalAlignment.Center,
+            Margin = alignTop ? new Thickness(0, 4, 0, 0) : new Thickness(0),
+        };
+        l.SetResourceReference(TextBlock.ForegroundProperty, "App.TextSecondary");
+        Grid.SetColumn(l, 0);
+        control.VerticalAlignment = alignTop ? VerticalAlignment.Top : VerticalAlignment.Center;
+        Grid.SetColumn(control, 1);
+        g.Children.Add(l);
+        g.Children.Add(control);
+        if (valueText is not null)
+        {
+            valueText.VerticalAlignment = VerticalAlignment.Center;
+            valueText.Margin = new Thickness(6, 0, 0, 0);
+            Grid.SetColumn(valueText, 2);
+            g.Children.Add(valueText);
+        }
+        return g;
     }
 
     private static FrameworkElement ThemeCard(string group, SymbolRegular icon, string label, bool selected, Action onSelect)
@@ -424,12 +604,16 @@ public static class Dialogs
             ("Ctrl + Scroll", "Zoom around the pointer"),
             ("Ctrl + R", "Rotate the view clockwise"),
             ("Ctrl + Shift + R", "Rotate the view counter-clockwise"),
+            ("Ctrl + L", "Read mode — full screen without panels or toolbars"),
+            ("Ctrl + Shift + H", "Auto-scroll the document"),
+            ("Alt + Left / Right", "Go back / forward through view history"),
             ("Space + Drag", "Pan the page with any tool"),
             ("Page Up / Page Down", "Scroll one screen"),
             ("Home / End", "Jump to the top or bottom of the document"));
         Group("Tools",
             ("V", "Select and copy text, open links, edit notes"),
             ("H", "Hand tool — drag to pan"),
+            ("Z", "Marquee zoom — drag a rectangle to zoom into it"),
             ("M", "Highlight text"),
             ("U", "Underline text"),
             ("S", "Strike out text"),
@@ -444,12 +628,13 @@ public static class Dialogs
             ("Right-click", "Change an annotation's colour, edit text or delete it"),
             ("Right-click thumbnail", "Rotate, move, insert, delete or extract pages"));
         Group("Search & navigation",
-            ("Ctrl + F", "Find in document"),
+            ("Ctrl + F", "Find in document — options for match case, whole words, all open documents and bookmarks"),
             ("Enter", "Find next match"),
             ("Shift + Enter", "Find previous match"),
             ("F3 / Shift + F3", "Next / previous match"),
             ("Ctrl + G", "Go to page"),
-            ("Esc", "Close search, clear selection, or dismiss a dialog"),
+            ("Ctrl + Shift + V", "Read aloud from the selection or current page — press again to pause or resume"),
+            ("Esc", "Stop reading aloud, auto-scroll or read mode; close search, clear selection, or dismiss a dialog"),
             ("Double-click", "Select a word"),
             ("Triple-click", "Select a line"),
             ("Ctrl + C", "Copy selected text"),

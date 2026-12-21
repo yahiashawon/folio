@@ -16,6 +16,7 @@ public enum ToolKind
     Typewriter,
     Stamp,
     Form,
+    MarqueeZoom,
 }
 
 public enum ZoomMode
@@ -23,6 +24,28 @@ public enum ZoomMode
     Custom,
     FitWidth,
     FitPage,
+}
+
+/// <summary>How pages are arranged on the document canvas.</summary>
+public enum PageLayout
+{
+    /// <summary>One column of pages that scrolls continuously.</summary>
+    Continuous,
+    /// <summary>One page at a time.</summary>
+    SinglePage,
+    /// <summary>Two pages side by side in each row, scrolling continuously.</summary>
+    TwoPage,
+    /// <summary>Two pages side by side, with the first page alone on its row (book cover style).</summary>
+    TwoPageCover,
+}
+
+/// <summary>Options for Find / advanced search.</summary>
+public sealed class SearchOptions
+{
+    public bool MatchCase { get; set; }
+    public bool WholeWord { get; set; }
+    public bool AllDocuments { get; set; }
+    public bool IncludeBookmarks { get; set; }
 }
 
 public enum ThemePreference
@@ -47,9 +70,14 @@ public sealed class AppSettings
 {
     public string Theme { get; set; } = nameof(ThemePreference.System);
     public string DefaultZoomMode { get; set; } = nameof(ZoomMode.FitWidth);
+    public string DefaultPageLayout { get; set; } = nameof(PageLayout.Continuous);
     public bool SidebarVisible { get; set; } = true;
     public double SidebarWidth { get; set; } = 264;
     public int SidebarTab { get; set; }
+    public double AutoScrollSpeed { get; set; } = 42;
+    public string SpeechVoice { get; set; } = "";
+    public int SpeechRate { get; set; }
+    public int SpeechVolume { get; set; } = 100;
     public double WindowWidth { get; set; } = 1360;
     public double WindowHeight { get; set; } = 880;
     public bool WindowMaximized { get; set; }

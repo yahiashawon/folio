@@ -199,6 +199,7 @@ public partial class MainWindow
         _sessions.Remove(s);
         _outlineItems.Remove(s);
         _thumbItems.Remove(s);
+        RemoveSearchForClosedSession(s);
         bool wasActive = _active == s;
 
         if (wasActive)
@@ -301,7 +302,11 @@ public partial class MainWindow
 
     private async Task ShowSettingsAsync()
     {
-        var defaultZoom = Enum.TryParse<ZoomMode>(AppState.Current.Settings.DefaultZoomMode, true, out var zm) ? zm : ZoomMode.FitWidth;
+        var settings = AppState.Current.Settings;
+        var defaultZoom = Enum.TryParse<ZoomMode>(settings.DefaultZoomMode, true, out var zm) ? zm : ZoomMode.FitWidth;
+        var layout = Enum.TryParse<PageLayout>(settings.DefaultPageLayout, true, out var pl) ? pl : PageLayout.Continuous;
+        IReadOnlyList<VoiceOption> voices;
+        try { voices = _speech.GetVoices(); } catch { voices = Array.Empty<VoiceOption>(); }
         await ShowOverlayAsync<object>(Dialogs.BuildSettings(
             App.CurrentPreference,
             defaultZoom,
@@ -312,11 +317,45 @@ public partial class MainWindow
             },
             mode =>
             {
-                AppState.Current.Settings.DefaultZoomMode = mode.ToString();
+                settings.DefaultZoomMode = mode.ToString();
                 AppState.Current.Save();
                 ShowToast($"New tabs will open with {mode switch { ZoomMode.FitWidth => "fit width", ZoomMode.FitPage => "fit page", _ => "actual size" }}", ToastKind.Info);
             },
-            () => CloseOverlay(null)));
+            () => CloseOverlay(null),
+            layout,
+            lay =>
+            {
+                settings.DefaultPageLayout = lay.ToString();
+                AppState.Current.Save();
+                if (_active is not null) ApplyPageLayout(lay, persist: false);
+                ShowToast($"Page layout: {PageLayoutName(lay)}", ToastKind.Info);
+            },
+            settings.AutoScrollSpeed,
+            speed =>
+            {
+                settings.AutoScrollSpeed = Math.Clamp(Math.Round(speed), 10, 200);
+                AppState.Current.Save();
+            },
+            voices,
+            settings.SpeechVoice,
+            settings.SpeechRate,
+            settings.SpeechVolume,
+            voice =>
+            {
+                settings.SpeechVoice = voice ?? "";
+                AppState.Current.Save();
+                StopReadAloud(silent: true);
+            },
+            rate =>
+            {
+                settings.SpeechRate = Math.Clamp(rate, -10, 10);
+                AppState.Current.Save();
+            },
+            volume =>
+            {
+                settings.SpeechVolume = Math.Clamp(volume, 0, 100);
+                AppState.Current.Save();
+            }));
     }
 
     private async Task ShowShortcutsAsync()

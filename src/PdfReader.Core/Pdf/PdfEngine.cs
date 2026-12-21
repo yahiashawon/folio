@@ -1577,6 +1577,171 @@ public sealed class PdfEngine : IAsyncDisposable
             }
         }, ct);
 
+    /// <summary>
+    /// Imports pages from another PDF file into the open document, starting at <paramref name="insertAt"/>
+    /// (0 inserts before the first page; the current page count appends at the end).
+    /// </summary>
+    public Task InsertPagesFromFileAsync(long documentId, int insertAt, string sourcePath, string? password = null,
+        IReadOnlyList<int>? pageIndices = null, CancellationToken ct = default)
+        => Enqueue(() =>
+        {
+            var entry = GetEntry(documentId);
+            if (entry.Path is not null && IsSamePath(sourcePath, entry.Path))
+                throw new PdfException("Choose a different PDF file to insert pages from.");
+            InsertCore(entry, insertAt, sourcePath, password, pageIndices);
+        }, ct);
+
+    private static bool IsSamePath(string a, string b)
+    {
+        try { return string.Equals(Path.GetFullPath(a), Path.GetFullPath(b), StringComparison.OrdinalIgnoreCase); }
+        catch { return false; }
+    }
+
+    /// <summary>Copies every page of another PDF into the end of the open document.</summary>
+    public Task AppendDocumentAsync(long documentId, string sourcePath, string? password = null, CancellationToken ct = default)
+        => Enqueue(() =>
+        {
+            var entry = GetEntry(documentId);
+            if (entry.Path is not null && IsSamePath(sourcePath, entry.Path))
+                throw new PdfException("Choose a different PDF file to merge.");
+            InsertCore(entry, entry.PageCount, sourcePath, password, null);
+        }, ct);
+
+    private void InsertCore(DocEntry entry, int insertAt, string sourcePath, string? password, IReadOnlyList<int>? pageIndices)
+    {
+        string full = Path.GetFullPath(sourcePath);
+        if (!File.Exists(full)) throw new PdfException("The source PDF could not be found: " + full);
+
+        IntPtr src = FPDF_LoadDocument(Utf8Z(full), password is null ? null : Utf8Z(password));
+        if (src == IntPtr.Zero)
+        {
+            uint err = FPDF_GetLastError();
+            if (err == FPDF_ERR_PASSWORD) throw new PdfPasswordException(password is not null);
+            throw new PdfException("The source PDF could not be opened. It may be damaged or protected.", err);
+        }
+        try
+        {
+            int srcCount = FPDF_GetPageCount(src);
+            if (srcCount <= 0) throw new PdfException("The source PDF has no pages.");
+            int[] indices;
+            if (pageIndices is null)
+            {
+                indices = new int[srcCount];
+                for (int i = 0; i < srcCount; i++) indices[i] = i;
+            }
+            else
+            {
+                if (pageIndices.Count == 0) throw new PdfException("Choose at least one page to insert.");
+                indices = pageIndices.ToArray();
+                foreach (int i in indices)
+                    if (i < 0 || i >= srcCount) throw new PdfException($"The source PDF only has {srcCount} pages.");
+            }
+            int at = Math.Clamp(insertAt, 0, entry.PageCount);
+            CloseCachedPages(entry);
+            int ok = FPDF_ImportPagesByIndex(entry.Doc, src, indices, (uint)indices.Length, at);
+            RefreshPageMetrics(entry);
+            if (ok == 0) throw new PdfException("The pages could not be imported from that PDF.");
+        }
+        finally
+        {
+            try { FPDF_CloseDocument(src); } catch { }
+        }
+    }
+
+    // ------------------------------------------------------------------ attachments
+
+    private static string ReadWideAttachment(Func<byte[]?, uint, uint> call)
+        => ReadUtf16Buffer(call);
+
+    /// <summary>Lists the embedded files stored in the document.</summary>
+    public Task<IReadOnlyList<AttachmentInfo>> GetAttachmentsAsync(long documentId, CancellationToken ct = default)
+        => Enqueue(() =>
+        {
+            var entry = GetEntry(documentId);
+            int count = FPDFDoc_GetAttachmentCount(entry.Doc);
+            var list = new List<AttachmentInfo>(Math.Max(0, count));
+            for (int i = 0; i < count; i++)
+            {
+                IntPtr att = FPDFDoc_GetAttachment(entry.Doc, i);
+                if (att == IntPtr.Zero) continue;
+                string name = ReadWideAttachment((buf, len) => FPDFAttachment_GetName(att, buf, len));
+                string desc = ReadWideAttachment((buf, len) => FPDFAttachment_GetDescription(att, buf, len));
+                string mime = ReadWideAttachment((buf, len) => FPDFAttachment_GetSubtype(att, buf, len));
+                long size = 0;
+                if (FPDFAttachment_GetFile(att, IntPtr.Zero, 0, out uint need) != 0) size = need;
+                list.Add(new AttachmentInfo(i, string.IsNullOrWhiteSpace(name) ? $"Attachment {i + 1}" : name, size, desc, mime));
+            }
+            return (IReadOnlyList<AttachmentInfo>)list;
+        }, ct);
+
+    /// <summary>Extracts one embedded file to <paramref name="targetPath"/>.</summary>
+    public Task ExtractAttachmentAsync(long documentId, int index, string targetPath, CancellationToken ct = default)
+        => Enqueue(() =>
+        {
+            var entry = GetEntry(documentId);
+            int count = FPDFDoc_GetAttachmentCount(entry.Doc);
+            if (index < 0 || index >= count) throw new PdfException("That attachment no longer exists.");
+            IntPtr att = FPDFDoc_GetAttachment(entry.Doc, index);
+            if (att == IntPtr.Zero) throw new PdfException("That attachment could not be read.");
+            string name = ReadWideAttachment((buf, len) => FPDFAttachment_GetName(att, buf, len));
+            if (FPDFAttachment_GetFile(att, IntPtr.Zero, 0, out uint need) == 0 || need == 0 || need > int.MaxValue)
+                throw new PdfException("This attachment has no readable file data.");
+            var data = new byte[need];
+            IntPtr buffer = Marshal.AllocHGlobal((int)need);
+            try
+            {
+                if (FPDFAttachment_GetFile(att, buffer, need, out uint got) == 0 || got == 0)
+                    throw new PdfException("The attachment data could not be extracted.");
+                Marshal.Copy(buffer, data, 0, (int)Math.Min(got, need));
+            }
+            finally { Marshal.FreeHGlobal(buffer); }
+            string target = Path.GetFullPath(targetPath);
+            string? dir = Path.GetDirectoryName(target);
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) throw new PdfException("The destination folder does not exist.");
+            try { File.WriteAllBytes(target, data); }
+            catch (Exception ex) { throw new PdfException("The attachment could not be saved: " + ex.Message, inner: ex); }
+        }, ct);
+
+    /// <summary>Embeds a file from disk as an attachment named <paramref name="fileName"/>.</summary>
+    public Task AddAttachmentAsync(long documentId, string fileName, string sourcePath, string? description = null, CancellationToken ct = default)
+        => Enqueue(() =>
+        {
+            var entry = GetEntry(documentId);
+            string name = Path.GetFileName(string.IsNullOrWhiteSpace(fileName) ? sourcePath : fileName);
+            if (string.IsNullOrWhiteSpace(name)) throw new PdfException("Enter a name for the attachment.");
+            if (!File.Exists(sourcePath)) throw new PdfException("The file to attach could not be found.");
+            byte[] data;
+            try { data = File.ReadAllBytes(sourcePath); }
+            catch (Exception ex) { throw new PdfException("The file could not be read: " + ex.Message, inner: ex); }
+            if (data.LongLength > int.MaxValue) throw new PdfException("This file is too large to embed in a PDF.");
+            IntPtr existing = IntPtr.Zero;
+            int count = FPDFDoc_GetAttachmentCount(entry.Doc);
+            for (int i = 0; i < count; i++)
+            {
+                IntPtr a = FPDFDoc_GetAttachment(entry.Doc, i);
+                if (a == IntPtr.Zero) continue;
+                string n = ReadWideAttachment((buf, len) => FPDFAttachment_GetName(a, buf, len));
+                if (string.Equals(n, name, StringComparison.OrdinalIgnoreCase)) { existing = a; break; }
+            }
+            IntPtr att = existing != IntPtr.Zero ? existing : FPDFDoc_AddAttachment(entry.Doc, Utf16Z(name));
+            if (att == IntPtr.Zero) throw new PdfException("The attachment could not be added. A file with that name may already exist.");
+            if (FPDFAttachment_SetFile(att, entry.Doc, data, (uint)data.Length) == 0)
+                throw new PdfException("The attachment data could not be embedded.");
+            if (!string.IsNullOrWhiteSpace(description))
+            {
+                try { FPDFAttachment_SetDescription(att, Utf16Z(description)); } catch { }
+            }
+        }, ct);
+
+    /// <summary>Removes an embedded file from the document.</summary>
+    public Task RemoveAttachmentAsync(long documentId, int index, CancellationToken ct = default)
+        => Enqueue(() =>
+        {
+            var entry = GetEntry(documentId);
+            if (index < 0 || index >= FPDFDoc_GetAttachmentCount(entry.Doc)) throw new PdfException("That attachment no longer exists.");
+            if (FPDFDoc_DeleteAttachment(entry.Doc, index) == 0) throw new PdfException("The attachment could not be removed.");
+        }, ct);
+
     public Task<IReadOnlyList<PageInfo>> GetPageInfosAsync(long documentId, CancellationToken ct = default)
         => Enqueue(() =>
         {

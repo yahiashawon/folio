@@ -47,6 +47,11 @@ public sealed class AppState
         Settings.WindowHeight = Math.Max(Settings.WindowHeight, 680);
         if (!Enum.TryParse<ThemePreference>(Settings.Theme, true, out _)) Settings.Theme = nameof(ThemePreference.System);
         if (!Enum.TryParse<ZoomMode>(Settings.DefaultZoomMode, true, out _)) Settings.DefaultZoomMode = nameof(ZoomMode.FitWidth);
+        if (!Enum.TryParse<PageLayout>(Settings.DefaultPageLayout, true, out _)) Settings.DefaultPageLayout = nameof(PageLayout.Continuous);
+        Settings.AutoScrollSpeed = Math.Clamp(Settings.AutoScrollSpeed <= 0 ? 42 : Settings.AutoScrollSpeed, 10, 200);
+        Settings.SpeechRate = Math.Clamp(Settings.SpeechRate, -10, 10);
+        Settings.SpeechVolume = Math.Clamp(Settings.SpeechVolume, 0, 100);
+        Settings.SpeechVoice ??= "";
     }
 
     public void Save()

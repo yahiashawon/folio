@@ -59,7 +59,7 @@
         </ui:TitleBar>
 
         <!-- ============================================================ Command bar -->
-        <Border Grid.Row="1" Background="{DynamicResource App.PanelBackground}"
+        <Border x:Name="CommandBar" Grid.Row="1" Background="{DynamicResource App.PanelBackground}"
                 BorderBrush="{DynamicResource App.Divider}" BorderThickness="0,0,0,1">
             <Grid Height="52" Margin="10,0,10,0">
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
@@ -67,6 +67,14 @@
                                   Click="SidebarToggle_Click" ToolTip="Toggle sidebar">
                         <ui:SymbolIcon Symbol="PanelLeft20" />
                     </ToggleButton>
+                    <Button x:Name="BackButton" Style="{StaticResource ToolButton}" Click="BackButton_Click"
+                            IsEnabled="False" ToolTip="Back to the previous view (Alt+Left)">
+                        <ui:SymbolIcon Symbol="ArrowLeft20" />
+                    </Button>
+                    <Button x:Name="ForwardButton" Style="{StaticResource ToolButton}" Click="ForwardButton_Click"
+                            IsEnabled="False" ToolTip="Forward to the next view (Alt+Right)">
+                        <ui:SymbolIcon Symbol="ArrowRight20" />
+                    </Button>
                     <Border Style="{StaticResource ToolbarSeparator}" />
                     <Button x:Name="OpenButton" Style="{StaticResource ToolLabelButton}" Click="OpenButton_Click"
                             ToolTip="Open a PDF (Ctrl+O)">
@@ -90,6 +98,10 @@
                     <ToggleButton x:Name="HandToggle" Style="{StaticResource ToolToggleButton}" Tag="Hand"
                                   Click="Tool_Click" ToolTip="Hand tool — drag to pan (H)">
                         <ui:SymbolIcon Symbol="HandLeft20" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="MarqueeToggle" Style="{StaticResource ToolToggleButton}" Tag="MarqueeZoom"
+                                  Click="Tool_Click" ToolTip="Marquee zoom — drag a rectangle to zoom into it (Z)">
+                        <ui:SymbolIcon Symbol="ZoomIn20" />
                     </ToggleButton>
                     <Border Style="{StaticResource ToolbarSeparator}" />
 
@@ -178,6 +190,39 @@
                                     <MenuItem.Icon><ui:SymbolIcon Symbol="SlideText20" FontSize="16" /></MenuItem.Icon>
                                 </MenuItem>
                                 <Separator />
+                                <MenuItem Header="Page layout">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="LayoutColumnTwo20" FontSize="16" /></MenuItem.Icon>
+                                    <MenuItem x:Name="LayoutContinuousItem" Header="Continuous" Tag="Continuous" IsCheckable="True" Click="PageLayout_Click" />
+                                    <MenuItem x:Name="LayoutSingleItem" Header="Single page" Tag="SinglePage" IsCheckable="True" Click="PageLayout_Click" />
+                                    <MenuItem x:Name="LayoutTwoPageItem" Header="Two pages" Tag="TwoPage" IsCheckable="True" Click="PageLayout_Click" />
+                                    <MenuItem x:Name="LayoutTwoPageCoverItem" Header="Two pages with cover" Tag="TwoPageCover" IsCheckable="True" Click="PageLayout_Click" />
+                                </MenuItem>
+                                <MenuItem x:Name="ReadModeItem" Header="Read mode (full screen)" InputGestureText="Ctrl+L" Click="ReadMode_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="FullScreenMaximize20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem x:Name="AutoScrollItem" Header="Auto-scroll" InputGestureText="Ctrl+Shift+H" Click="AutoScroll_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="ArrowDown20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem x:Name="ReadAloudItem" Header="Read aloud from here" InputGestureText="Ctrl+Shift+V" Click="ReadAloud_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="Speaker220" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem x:Name="StopReadAloudItem" Header="Stop reading aloud" Click="StopReadAloud_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="SpeakerMute20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <Separator />
+                                <MenuItem Header="Insert pages from file…" Click="InsertPagesFromFile_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="DocumentAdd20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Merge PDF…" Click="MergePdf_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="Merge20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Export…" Click="Export_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="ArrowExport20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Attachments…" Click="Attachments_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="Attach20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <Separator />
                                 <MenuItem Header="Rotate page clockwise" Click="RotatePageCw_Click">
                                     <MenuItem.Icon><ui:SymbolIcon Symbol="ArrowRotateClockwise20" FontSize="16" /></MenuItem.Icon>
                                 </MenuItem>
@@ -236,11 +281,13 @@
                     </Grid.RowDefinitions>
                     <Border Grid.Row="0" Padding="10,10,10,8">
                         <Border Background="{DynamicResource App.ControlSubtle}" CornerRadius="8" Padding="3">
-                            <UniformGrid Columns="2">
+                            <UniformGrid Columns="3">
                                 <RadioButton x:Name="OutlineTabButton" Style="{StaticResource RadioPill}" GroupName="SidebarTabs"
-                                             Content="Outline" Padding="6,6" Checked="SidebarTab_Checked" />
+                                             Content="Outline" Padding="4,6" Checked="SidebarTab_Checked" />
                                 <RadioButton x:Name="ThumbnailTabButton" Style="{StaticResource RadioPill}" GroupName="SidebarTabs"
-                                             Content="Thumbnails" Padding="6,6" IsChecked="True" Checked="SidebarTab_Checked" />
+                                             Content="Thumbnails" Padding="4,6" IsChecked="True" Checked="SidebarTab_Checked" />
+                                <RadioButton x:Name="ResultsTabButton" Style="{StaticResource RadioPill}" GroupName="SidebarTabs"
+                                             Content="Results" Padding="4,6" Checked="SidebarTab_Checked" />
                             </UniformGrid>
                         </Border>
                     </Border>
@@ -281,9 +328,26 @@
                                 </DataTemplate>
                             </ListBox.ItemTemplate>
                         </ListBox>
+                        <ListBox x:Name="ResultsList" Style="{StaticResource FlatListBox}" Margin="0,0,0,8"
+                                 SelectionChanged="ResultsList_SelectionChanged"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Margin="2,4,4,6">
+                                        <TextBlock Text="{Binding Header}" FontSize="11.5" FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource App.TextTertiary}" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Text="{Binding Snippet}" FontSize="12.5" TextWrapping="Wrap" Margin="0,2,0,0"
+                                                   Foreground="{DynamicResource App.TextPrimary}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
                         <TextBlock x:Name="OutlineEmptyText" Text="This document has no outline." Visibility="Collapsed"
                                    HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"
                                    Foreground="{DynamicResource App.TextTertiary}" FontSize="12.5" Margin="24" />
+                        <TextBlock x:Name="ResultsEmptyText" Text="Search results will appear here. Press Ctrl+F to search this document or every open document."
+                                   Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap"
+                                   TextAlignment="Center" Foreground="{DynamicResource App.TextTertiary}" FontSize="12.5" Margin="24" />
                     </Grid>
                 </Grid>
             </Border>
@@ -316,6 +380,10 @@
                         <TextBlock x:Name="FindCountText" Text="" VerticalAlignment="Center" MinWidth="68"
                                    TextAlignment="Center" FontSize="12" Margin="2,0,2,0"
                                    Foreground="{DynamicResource App.TextSecondary}" />
+                        <Button x:Name="FindOptionsButton" Style="{StaticResource IconButtonSmall}" Width="30" Height="30"
+                                Click="FindOptions_Click" ToolTip="Search options — match case, whole words, all open documents, bookmarks">
+                            <ui:SymbolIcon Symbol="Filter20" FontSize="14" />
+                        </Button>
                         <Button x:Name="FindPrevButton" Style="{StaticResource IconButtonSmall}" Width="30" Height="30"
                                 Click="FindPrev_Click" ToolTip="Previous match (Shift+Enter)">
                             <ui:SymbolIcon Symbol="ChevronUp20" FontSize="14" />
@@ -335,7 +403,7 @@
         </Grid>
 
         <!-- ============================================================ Status bar -->
-        <Border Grid.Row="3" Height="34" Background="{DynamicResource App.PanelBackground}"
+        <Border x:Name="StatusBarHost" Grid.Row="3" Height="34" Background="{DynamicResource App.PanelBackground}"
                 BorderBrush="{DynamicResource App.Divider}" BorderThickness="0,1,0,0">
             <Grid Margin="8,0,8,0">
                 <Grid.ColumnDefinitions>
@@ -467,6 +535,12 @@
                 </StackPanel>
             </ScrollViewer>
         </Grid>
+
+        <!-- ============================================================ Read mode affordance -->
+        <Button x:Name="ReadModeExitButton" Grid.RowSpan="4" Panel.ZIndex="150" Visibility="Collapsed"
+                HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,14,22,0"
+                Style="{StaticResource SecondaryButton}" Height="32" Padding="14,0" Click="ExitReadMode_Click"
+                ToolTip="Exit read mode (Esc)" Content="Exit read mode  ·  Esc" Opacity="0.86" />
 
         <!-- ============================================================ Modal overlay -->
         <Grid x:Name="OverlayRoot" Grid.RowSpan="4" Panel.ZIndex="200" Background="{DynamicResource App.OverlayScrim}"
