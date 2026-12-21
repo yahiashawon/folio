@@ -1,0 +1,68 @@
+name: Bug report
+description: Report a problem with Folio
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. Please remove any private or
+        sensitive content from PDFs, screenshots, and logs before posting.
+  - type: input
+    id: version
+    attributes:
+      label: Folio version
+      description: Shown in the three-dot menu → About Folio, or in the installer file name.
+      placeholder: "1.0.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: windows
+    attributes:
+      label: Windows version
+      options:
+        - Windows 11
+        - Windows 10 (1809 or newer)
+        - Other
+    validations:
+      required: true
+  - type: dropdown
+    id: theme
+    attributes:
+      label: Theme
+      options:
+        - System
+        - Light
+        - Dark
+        - Not applicable
+    validations:
+      required: false
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional context
+      description: Screenshots, PDF characteristics (scanned, encrypted, XFA form, rotated pages…), or anything else that helps.
+    validations:
+      required: false

@@ -1,0 +1,93 @@
+<ResourceDictionary xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+
+    <!-- Window chrome (layered over Mica) -->
+    <SolidColorBrush x:Key="App.ChromeTint" Color="#B8F3F4F6" />
+    <SolidColorBrush x:Key="App.PanelBackground" Color="#CCF8F9FA" />
+    <SolidColorBrush x:Key="App.CanvasBackground" Color="#E6E7E9ED" />
+    <SolidColorBrush x:Key="App.WelcomeCardBackground" Color="#CCFFFFFF" />
+
+    <!-- Surfaces -->
+    <SolidColorBrush x:Key="App.DialogBackground" Color="#FCFFFFFF" />
+    <SolidColorBrush x:Key="App.PopupBackground" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="App.PopupBorder" Color="#1F000000" />
+    <SolidColorBrush x:Key="App.CardBackground" Color="#D9FFFFFF" />
+    <SolidColorBrush x:Key="App.CardBorder" Color="#14000000" />
+    <SolidColorBrush x:Key="App.Divider" Color="#12000000" />
+    <SolidColorBrush x:Key="App.ToolbarSeparator" Color="#17000000" />
+
+    <!-- Text -->
+    <SolidColorBrush x:Key="App.TextPrimary" Color="#E61A1A1E" />
+    <SolidColorBrush x:Key="App.TextSecondary" Color="#9E1A1A1E" />
+    <SolidColorBrush x:Key="App.TextTertiary" Color="#731A1A1E" />
+    <SolidColorBrush x:Key="App.TextDisabled" Color="#591A1A1E" />
+    <SolidColorBrush x:Key="App.TextOnAccent" Color="#FFFFFFFF" />
+
+    <!-- Accent -->
+    <SolidColorBrush x:Key="App.Accent" Color="#FF2563EB" />
+    <SolidColorBrush x:Key="App.AccentFill" Color="#FF2563EB" />
+    <SolidColorBrush x:Key="App.AccentFillHover" Color="#FF1D57D8" />
+    <SolidColorBrush x:Key="App.AccentFillPressed" Color="#FF1A47B8" />
+    <SolidColorBrush x:Key="App.AccentSubtle" Color="#242563EB" />
+    <SolidColorBrush x:Key="App.AccentSubtleHover" Color="#332563EB" />
+    <SolidColorBrush x:Key="App.FocusRing" Color="#FF2563EB" />
+
+    <!-- Controls -->
+    <SolidColorBrush x:Key="App.ControlHover" Color="#0A000000" />
+    <SolidColorBrush x:Key="App.ControlPressed" Color="#13000000" />
+    <SolidColorBrush x:Key="App.ControlSubtle" Color="#06000000" />
+    <SolidColorBrush x:Key="App.ControlBackground" Color="#B3FFFFFF" />
+    <SolidColorBrush x:Key="App.ControlBorder" Color="#1A000000" />
+    <SolidColorBrush x:Key="App.ControlStrongBorder" Color="#29000000" />
+    <SolidColorBrush x:Key="App.ControlDisabledBackground" Color="#0A000000" />
+    <SolidColorBrush x:Key="App.InputBackground" Color="#CCFFFFFF" />
+    <SolidColorBrush x:Key="App.InputBorder" Color="#24000000" />
+    <SolidColorBrush x:Key="App.InputBorderHover" Color="#3D000000" />
+    <SolidColorBrush x:Key="App.IconTileBackground" Color="#1F2563EB" />
+    <SolidColorBrush x:Key="App.RecentHover" Color="#0A000000" />
+
+    <!-- Tabs -->
+    <SolidColorBrush x:Key="App.TabActive" Color="#E6FFFFFF" />
+    <SolidColorBrush x:Key="App.TabActiveBorder" Color="#14000000" />
+    <SolidColorBrush x:Key="App.TabHover" Color="#0D000000" />
+
+    <!-- Scrollbars & lists -->
+    <SolidColorBrush x:Key="App.ScrollThumb" Color="#3D000000" />
+    <SolidColorBrush x:Key="App.ScrollThumbHover" Color="#66000000" />
+    <SolidColorBrush x:Key="App.SliderTrack" Color="#29000000" />
+    <SolidColorBrush x:Key="App.ThumbSelected" Color="#1F2563EB" />
+    <SolidColorBrush x:Key="App.ThumbHover" Color="#0F000000" />
+
+    <!-- Document canvas -->
+    <SolidColorBrush x:Key="App.PageShadow" Color="#38000000" />
+    <SolidColorBrush x:Key="App.PageBorder" Color="#1A000000" />
+    <SolidColorBrush x:Key="App.SelectionFill" Color="#4A2563EB" />
+    <SolidColorBrush x:Key="App.SearchFill" Color="#66FFD43B" />
+    <SolidColorBrush x:Key="App.SearchCurrentFill" Color="#99FFA726" />
+    <SolidColorBrush x:Key="App.SearchCurrentBorder" Color="#FFE65100" />
+
+    <!-- Semantic -->
+    <SolidColorBrush x:Key="App.Danger" Color="#FFC42B1C" />
+    <SolidColorBrush x:Key="App.DangerFill" Color="#FFC42B1C" />
+    <SolidColorBrush x:Key="App.DangerFillHover" Color="#FFA92216" />
+    <SolidColorBrush x:Key="App.DangerFillPressed" Color="#FF8F1B12" />
+    <SolidColorBrush x:Key="App.Success" Color="#FF107C10" />
+    <SolidColorBrush x:Key="App.Warning" Color="#FF9D5D00" />
+    <SolidColorBrush x:Key="App.DangerBannerBackground" Color="#14C42B1C" />
+    <SolidColorBrush x:Key="App.DangerBannerBorder" Color="#3DC42B1C" />
+
+    <!-- Floating elements -->
+    <SolidColorBrush x:Key="App.ToastBackground" Color="#F52A2B30" />
+    <SolidColorBrush x:Key="App.ToastForeground" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="App.ToastBorder" Color="#26FFFFFF" />
+    <SolidColorBrush x:Key="App.TooltipBackground" Color="#F51F1F23" />
+    <SolidColorBrush x:Key="App.TooltipForeground" Color="#FFFFFFFF" />
+    <SolidColorBrush x:Key="App.OverlayScrim" Color="#66000000" />
+
+    <!-- Keyboard hints & decoration -->
+    <SolidColorBrush x:Key="App.KbdBackground" Color="#0A000000" />
+    <SolidColorBrush x:Key="App.KbdBorder" Color="#1F000000" />
+    <SolidColorBrush x:Key="App.WelcomeGlow" Color="#262563EB" />
+    <SolidColorBrush x:Key="App.SwatchRing" Color="#66000000" />
+
+</ResourceDictionary>

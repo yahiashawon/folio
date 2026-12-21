@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/PdfReader.App/PdfReader.App.csproj" />
+    <Project Path="src/PdfReader.Core/PdfReader.Core.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/PdfReader.Tests/PdfReader.Tests.csproj" />
+  </Folder>
+</Solution>

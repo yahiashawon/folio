@@ -1,0 +1,499 @@
+﻿<ui:FluentWindow x:Class="PdfReader.App.MainWindow"
+                 xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                 xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                 xmlns:ui="http://schemas.lepo.co/wpfui/2022/xaml"
+                 xmlns:controls="clr-namespace:PdfReader.App.Controls"
+                 Title="Folio"
+                 Width="1360" Height="880" MinWidth="1040" MinHeight="680"
+                 WindowStartupLocation="CenterScreen"
+                 ExtendsContentIntoTitleBar="True"
+                 WindowBackdropType="Mica"
+                 WindowCornerPreference="Round"
+                 Background="{DynamicResource App.ChromeTint}"
+                 Foreground="{DynamicResource App.TextPrimary}"
+                 FontFamily="Segoe UI Variable Text, Segoe UI"
+                 FontSize="13.5"
+                 UseLayoutRounding="True"
+                 SnapsToDevicePixels="True"
+                 ToolTipService.InitialShowDelay="380"
+                 AllowDrop="True"
+                 Icon="pack://application:,,,/assets/folio.ico"
+                 Loaded="Window_Loaded"
+                 SizeChanged="Window_SizeChanged"
+                 StateChanged="Window_StateChanged"
+                 Closing="Window_Closing"
+                 PreviewKeyDown="Window_PreviewKeyDown"
+                 PreviewKeyUp="Window_PreviewKeyUp"
+                 PreviewDragOver="Window_PreviewDragOver"
+                 Drop="Window_Drop">
+
+    <Grid x:Name="RootGrid" Background="Transparent">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- ============================================================ Title bar + tabs -->
+        <ui:TitleBar x:Name="AppTitleBar" Grid.Row="0">
+            <ui:TitleBar.Header>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Image Source="pack://application:,,,/assets/folio.png" Width="20" Height="20"
+                           Margin="2,0,10,0" VerticalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality" />
+                    <TextBlock x:Name="BrandLabel" Text="Folio" FontSize="14" FontWeight="SemiBold"
+                               VerticalAlignment="Center" Margin="0,0,14,0"
+                               Foreground="{DynamicResource App.TextPrimary}" />
+                    <ScrollViewer x:Name="TabsScroll" MaxWidth="760" HorizontalScrollBarVisibility="Hidden"
+                                  VerticalScrollBarVisibility="Disabled" Focusable="False"
+                                  VerticalAlignment="Center">
+                        <StackPanel x:Name="TabsPanel" Orientation="Horizontal" VerticalAlignment="Center" />
+                    </ScrollViewer>
+                    <Button x:Name="NewTabButton" Style="{StaticResource ToolButton}" Width="28" Height="28"
+                            Margin="4,0,0,0" Click="NewTabButton_Click" ToolTip="Open a PDF in a new tab (Ctrl+O)">
+                        <ui:SymbolIcon Symbol="Add16" FontSize="15" />
+                    </Button>
+                </StackPanel>
+            </ui:TitleBar.Header>
+        </ui:TitleBar>
+
+        <!-- ============================================================ Command bar -->
+        <Border Grid.Row="1" Background="{DynamicResource App.PanelBackground}"
+                BorderBrush="{DynamicResource App.Divider}" BorderThickness="0,0,0,1">
+            <Grid Height="52" Margin="10,0,10,0">
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Left">
+                    <ToggleButton x:Name="SidebarToggle" Style="{StaticResource ToolToggleButton}"
+                                  Click="SidebarToggle_Click" ToolTip="Toggle sidebar">
+                        <ui:SymbolIcon Symbol="PanelLeft20" />
+                    </ToggleButton>
+                    <Border Style="{StaticResource ToolbarSeparator}" />
+                    <Button x:Name="OpenButton" Style="{StaticResource ToolLabelButton}" Click="OpenButton_Click"
+                            ToolTip="Open a PDF (Ctrl+O)">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="FolderOpen20" FontSize="18" Margin="0,0,7,0" />
+                            <TextBlock Text="Open" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <Button x:Name="SaveButton" Style="{StaticResource ToolButton}" Click="Save_Click" ToolTip="Save (Ctrl+S)">
+                        <ui:SymbolIcon Symbol="Save20" />
+                    </Button>
+                    <Button x:Name="PrintButton" Style="{StaticResource ToolButton}" Click="Print_Click" ToolTip="Print (Ctrl+P)">
+                        <ui:SymbolIcon Symbol="Print20" />
+                    </Button>
+                    <Border Style="{StaticResource ToolbarSeparator}" />
+
+                    <ToggleButton x:Name="SelectToggle" Style="{StaticResource ToolToggleButton}" Tag="Select"
+                                  Click="Tool_Click" ToolTip="Select and copy text — click links and notes (V)">
+                        <ui:SymbolIcon Symbol="Cursor20" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="HandToggle" Style="{StaticResource ToolToggleButton}" Tag="Hand"
+                                  Click="Tool_Click" ToolTip="Hand tool — drag to pan (H)">
+                        <ui:SymbolIcon Symbol="HandLeft20" />
+                    </ToggleButton>
+                    <Border Style="{StaticResource ToolbarSeparator}" />
+
+                    <ToggleButton x:Name="HighlightToggle" Style="{StaticResource ToolToggleButton}" Tag="Highlight"
+                                  Click="Tool_Click" PreviewMouseRightButtonUp="MarkupButton_PreviewMouseRightButtonUp"
+                                  ToolTip="Highlight text (M) — right-click or use ▾ for colours">
+                        <ui:SymbolIcon Symbol="Highlight20" />
+                    </ToggleButton>
+                    <Button x:Name="HighlightChevron" Style="{StaticResource ToolChevronButton}"
+                            Click="HighlightChevron_Click" ToolTip="Highlight colour">
+                        <ui:SymbolIcon Symbol="ChevronDown16" FontSize="11" />
+                    </Button>
+                    <ToggleButton x:Name="UnderlineToggle" Style="{StaticResource ToolToggleButton}" Tag="Underline"
+                                  Click="Tool_Click" ToolTip="Underline text (U)">
+                        <ui:SymbolIcon Symbol="TextUnderline20" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="StrikeoutToggle" Style="{StaticResource ToolToggleButton}" Tag="Strikeout"
+                                  Click="Tool_Click" ToolTip="Strike out text (S)">
+                        <ui:SymbolIcon Symbol="TextStrikethrough20" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="InkToggle" Style="{StaticResource ToolToggleButton}" Tag="Ink"
+                                  Click="Tool_Click" PreviewMouseRightButtonUp="InkButton_PreviewMouseRightButtonUp"
+                                  ToolTip="Ink — draw freehand (P) — right-click or use ▾ for colour and width">
+                        <ui:SymbolIcon Symbol="InkStroke20" />
+                    </ToggleButton>
+                    <Button x:Name="InkChevron" Style="{StaticResource ToolChevronButton}"
+                            Click="InkChevron_Click" ToolTip="Ink colour and width">
+                        <ui:SymbolIcon Symbol="ChevronDown16" FontSize="11" />
+                    </Button>
+                    <ToggleButton x:Name="NoteToggle" Style="{StaticResource ToolToggleButton}" Tag="Note"
+                                  Click="Tool_Click" ToolTip="Add a sticky note (N)">
+                        <ui:SymbolIcon Symbol="Note20" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="TypewriterToggle" Style="{StaticResource ToolToggleButton}" Tag="Typewriter"
+                                  Click="Tool_Click" PreviewMouseRightButtonUp="TypewriterButton_PreviewMouseRightButtonUp"
+                                  ToolTip="Typewriter — add text anywhere on the page (T) — right-click or use ▾ for colour and size">
+                        <ui:SymbolIcon Symbol="DrawText20" />
+                    </ToggleButton>
+                    <Button x:Name="TypewriterChevron" Style="{StaticResource ToolChevronButton}"
+                            Click="TypewriterChevron_Click" ToolTip="Text colour and size">
+                        <ui:SymbolIcon Symbol="ChevronDown16" FontSize="11" />
+                    </Button>
+                    <ToggleButton x:Name="StampToggle" Style="{StaticResource ToolToggleButton}" Tag="Stamp"
+                                  Click="Tool_Click" PreviewMouseRightButtonUp="StampButton_PreviewMouseRightButtonUp"
+                                  ToolTip="Rubber stamp — drag or click to place (K) — right-click or use ▾ to choose a stamp">
+                        <ui:SymbolIcon Symbol="ApprovalsApp20" />
+                    </ToggleButton>
+                    <Button x:Name="StampChevron" Style="{StaticResource ToolChevronButton}"
+                            Click="StampChevron_Click" ToolTip="Choose a stamp">
+                        <ui:SymbolIcon Symbol="ChevronDown16" FontSize="11" />
+                    </Button>
+                    <ToggleButton x:Name="FormToggle" Style="{StaticResource ToolToggleButton}" Tag="Form"
+                                  Click="Tool_Click" ToolTip="Fill forms — click fields to fill them (F)">
+                        <ui:SymbolIcon Symbol="Form20" />
+                    </ToggleButton>
+                    <ToggleButton x:Name="EraseToggle" Style="{StaticResource ToolToggleButton}" Tag="Erase"
+                                  Click="Tool_Click" ToolTip="Erase an annotation (E)">
+                        <ui:SymbolIcon Symbol="Eraser20" />
+                    </ToggleButton>
+                    <Border Style="{StaticResource ToolbarSeparator}" />
+
+                    <Button x:Name="UndoButton" Style="{StaticResource ToolButton}" Click="Undo_Click" ToolTip="Undo (Ctrl+Z)">
+                        <ui:SymbolIcon Symbol="ArrowUndo20" />
+                    </Button>
+                    <Button x:Name="RedoButton" Style="{StaticResource ToolButton}" Click="Redo_Click" ToolTip="Redo (Ctrl+Y)">
+                        <ui:SymbolIcon Symbol="ArrowRedo20" />
+                    </Button>
+                </StackPanel>
+
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" HorizontalAlignment="Right">
+                    <Button x:Name="SearchButton" Style="{StaticResource ToolButton}" Click="SearchButton_Click"
+                            ToolTip="Find in document (Ctrl+F)">
+                        <ui:SymbolIcon Symbol="Search20" />
+                    </Button>
+                    <Button x:Name="MoreButton" Style="{StaticResource ToolButton}" Click="MoreButton_Click" ToolTip="More options">
+                        <ui:SymbolIcon Symbol="MoreHorizontal20" />
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="MoreMenu" Style="{StaticResource FlyoutMenu}" Placement="Bottom">
+                                <ContextMenu.Resources>
+                                    <Style TargetType="{x:Type MenuItem}" BasedOn="{StaticResource FlyoutMenuItem}" />
+                                </ContextMenu.Resources>
+                                <MenuItem Header="Save a copy…" InputGestureText="Ctrl+Shift+S" Click="SaveAs_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="SaveCopy20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Properties" InputGestureText="Ctrl+D" Click="Properties_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="SlideText20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <Separator />
+                                <MenuItem Header="Rotate page clockwise" Click="RotatePageCw_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="ArrowRotateClockwise20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Rotate page counter-clockwise" Click="RotatePageCcw_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="ArrowRotateCounterclockwise20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Move page up" Click="MovePageUp_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="ArrowSortUp20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Move page down" Click="MovePageDown_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="ArrowSortDown20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Insert blank page before" Click="InsertBlankBefore_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="DocumentAdd20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Insert blank page after" Click="InsertBlankAfter_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="DocumentAdd20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Extract pages…" Click="ExtractPages_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="DocumentCopy20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Delete page…" Click="DeletePage_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="Delete20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <Separator />
+                                <MenuItem Header="Settings" Click="Settings_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="Settings20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="Keyboard shortcuts" InputGestureText="F1" Click="Shortcuts_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="Keyboard20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                                <MenuItem Header="About Folio" Click="About_Click">
+                                    <MenuItem.Icon><ui:SymbolIcon Symbol="Info20" FontSize="16" /></MenuItem.Icon>
+                                </MenuItem>
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ============================================================ Sidebar + document -->
+        <Grid x:Name="ContentGrid" Grid.Row="2" Visibility="Collapsed">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumn" Width="264" />
+                <ColumnDefinition x:Name="SplitterColumn" Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+
+            <Border x:Name="SidebarPanel" Grid.Column="0" Background="{DynamicResource App.PanelBackground}"
+                    BorderBrush="{DynamicResource App.Divider}" BorderThickness="0,0,1,0">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Border Grid.Row="0" Padding="10,10,10,8">
+                        <Border Background="{DynamicResource App.ControlSubtle}" CornerRadius="8" Padding="3">
+                            <UniformGrid Columns="2">
+                                <RadioButton x:Name="OutlineTabButton" Style="{StaticResource RadioPill}" GroupName="SidebarTabs"
+                                             Content="Outline" Padding="6,6" Checked="SidebarTab_Checked" />
+                                <RadioButton x:Name="ThumbnailTabButton" Style="{StaticResource RadioPill}" GroupName="SidebarTabs"
+                                             Content="Thumbnails" Padding="6,6" IsChecked="True" Checked="SidebarTab_Checked" />
+                            </UniformGrid>
+                        </Border>
+                    </Border>
+                    <Grid Grid.Row="1">
+                        <ListBox x:Name="OutlineList" Style="{StaticResource FlatListBox}" Margin="0,0,0,8"
+                                 SelectionChanged="OutlineList_SelectionChanged"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel Orientation="Horizontal" Margin="{Binding Indent}">
+                                        <TextBlock Text="{Binding Title}" FontSize="13" TextTrimming="CharacterEllipsis"
+                                                   Foreground="{DynamicResource App.TextPrimary}" VerticalAlignment="Center" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <ListBox x:Name="ThumbnailList" Style="{StaticResource ThumbListBox}" Margin="0,0,0,8"
+                                 SelectionChanged="ThumbnailList_SelectionChanged"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate>
+                                    <StackPanel HorizontalAlignment="Center">
+                                        <Border x:Name="ThumbCard" Width="164" Height="{Binding ThumbHeight}"
+                                                Background="White" CornerRadius="3"
+                                                HorizontalAlignment="Center" ToolTip="{Binding Tooltip}"
+                                                Loaded="ThumbCard_Loaded" DataContextChanged="ThumbCard_DataContextChanged"
+                                                SnapsToDevicePixels="True">
+                                            <Border.Effect>
+                                                <DropShadowEffect BlurRadius="9" ShadowDepth="2" Direction="270" Opacity="0.22" Color="#000000" />
+                                            </Border.Effect>
+                                            <Grid>
+                                                <Image Source="{Binding Image}" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality" />
+                                            </Grid>
+                                        </Border>
+                                        <TextBlock Text="{Binding PageNumber}" HorizontalAlignment="Center" Margin="0,6,0,0"
+                                                   FontSize="11.5" Foreground="{DynamicResource App.TextSecondary}" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </ListBox>
+                        <TextBlock x:Name="OutlineEmptyText" Text="This document has no outline." Visibility="Collapsed"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" TextAlignment="Center"
+                                   Foreground="{DynamicResource App.TextTertiary}" FontSize="12.5" Margin="24" />
+                    </Grid>
+                </Grid>
+            </Border>
+
+            <GridSplitter x:Name="SidebarSplitter" Grid.Column="1" Width="5" HorizontalAlignment="Center"
+                          VerticalAlignment="Stretch" Background="Transparent" ResizeBehavior="PreviousAndNext"
+                          ResizeDirection="Columns" ShowsPreview="False" Cursor="SizeWE"
+                          DragCompleted="SidebarSplitter_DragCompleted" />
+
+            <Grid x:Name="DocArea" Grid.Column="2" Background="{DynamicResource App.CanvasBackground}">
+                <ScrollViewer x:Name="DocScroll" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
+                              CanContentScroll="False" Focusable="True" Background="Transparent" Padding="0">
+                    <controls:DocumentView x:Name="DocView" />
+                </ScrollViewer>
+
+                <!-- Find bar -->
+                <Border x:Name="FindBar" Visibility="Collapsed" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        Margin="0,12,24,0" Background="{DynamicResource App.PopupBackground}"
+                        BorderBrush="{DynamicResource App.PopupBorder}" BorderThickness="1" CornerRadius="10"
+                        Padding="5" Panel.ZIndex="20" SnapsToDevicePixels="True">
+                    <Border.Effect>
+                        <DropShadowEffect BlurRadius="20" ShadowDepth="4" Direction="270" Opacity="0.22" Color="#000000" />
+                    </Border.Effect>
+                    <StackPanel Orientation="Horizontal">
+                        <ui:SymbolIcon Symbol="Search20" FontSize="16" Margin="6,0,2,0"
+                                       Foreground="{DynamicResource App.TextTertiary}" />
+                        <TextBox x:Name="FindBox" Style="{StaticResource InputBox}" Width="236" Height="32"
+                                 Background="Transparent" BorderThickness="0" Padding="6,0,4,0"
+                                 TextChanged="FindBox_TextChanged" KeyDown="FindBox_KeyDown" />
+                        <TextBlock x:Name="FindCountText" Text="" VerticalAlignment="Center" MinWidth="68"
+                                   TextAlignment="Center" FontSize="12" Margin="2,0,2,0"
+                                   Foreground="{DynamicResource App.TextSecondary}" />
+                        <Button x:Name="FindPrevButton" Style="{StaticResource IconButtonSmall}" Width="30" Height="30"
+                                Click="FindPrev_Click" ToolTip="Previous match (Shift+Enter)">
+                            <ui:SymbolIcon Symbol="ChevronUp20" FontSize="14" />
+                        </Button>
+                        <Button x:Name="FindNextButton" Style="{StaticResource IconButtonSmall}" Width="30" Height="30"
+                                Click="FindNext_Click" ToolTip="Next match (Enter)">
+                            <ui:SymbolIcon Symbol="ChevronDown20" FontSize="14" />
+                        </Button>
+                        <Border Width="1" Height="20" Background="{DynamicResource App.Divider}" Margin="4,0" />
+                        <Button x:Name="FindCloseButton" Style="{StaticResource IconButtonSmall}" Width="30" Height="30"
+                                Click="FindClose_Click" ToolTip="Close search (Esc)">
+                            <ui:SymbolIcon Symbol="Dismiss20" FontSize="14" />
+                        </Button>
+                    </StackPanel>
+                </Border>
+            </Grid>
+        </Grid>
+
+        <!-- ============================================================ Status bar -->
+        <Border Grid.Row="3" Height="34" Background="{DynamicResource App.PanelBackground}"
+                BorderBrush="{DynamicResource App.Divider}" BorderThickness="0,1,0,0">
+            <Grid Margin="8,0,8,0">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+
+                <Button x:Name="PageStatusButton" Grid.Column="0" Style="{StaticResource SubtleButton}" Height="26"
+                        Padding="8,0" Click="PageStatus_Click" ToolTip="Go to page (Ctrl+G)">
+                    <TextBlock x:Name="PageStatusText" Text="" FontSize="12" />
+                </Button>
+                <TextBlock x:Name="SizeStatusText" Grid.Column="1" Text="" FontSize="12" VerticalAlignment="Center"
+                           Margin="4,0,0,0" Foreground="{DynamicResource App.TextTertiary}" />
+                <StackPanel x:Name="DirtyIndicator" Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center"
+                            Margin="12,0,0,0" Visibility="Collapsed">
+                    <Ellipse Width="6" Height="6" Fill="{DynamicResource App.Accent}" VerticalAlignment="Center" Margin="0,0,6,0" />
+                    <TextBlock Text="Unsaved changes" FontSize="12" Foreground="{DynamicResource App.TextSecondary}" />
+                </StackPanel>
+
+                <StackPanel Grid.Column="4" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button x:Name="RotateCcwButton" Style="{StaticResource SubtleButton}" Width="30" Height="26" Padding="0"
+                            Click="RotateCcw_Click" ToolTip="Rotate view counter-clockwise (Ctrl+Shift+R)">
+                        <ui:SymbolIcon Symbol="RotateLeft20" FontSize="16" />
+                    </Button>
+                    <Button x:Name="RotateCwButton" Style="{StaticResource SubtleButton}" Width="30" Height="26" Padding="0"
+                            Click="RotateCw_Click" ToolTip="Rotate view clockwise (Ctrl+R)">
+                        <ui:SymbolIcon Symbol="RotateRight20" FontSize="16" />
+                    </Button>
+                    <Border Style="{StaticResource ToolbarSeparator}" Margin="6,0" />
+
+                    <ToggleButton x:Name="FitWidthButton" Style="{StaticResource ToolToggleButton}" Width="66" Height="26"
+                                  FontSize="11.5" Content="Fit width" Click="FitWidth_Click"
+                                  ToolTip="Fit page width to the window (Ctrl+2)" />
+                    <ToggleButton x:Name="FitPageButton" Style="{StaticResource ToolToggleButton}" Width="62" Height="26"
+                                  FontSize="11.5" Content="Fit page" Margin="2,0,0,0" Click="FitPage_Click"
+                                  ToolTip="Fit the whole page in the window (Ctrl+0)" />
+                    <Border Style="{StaticResource ToolbarSeparator}" Margin="6,0" />
+
+                    <Button x:Name="ZoomOutButton" Style="{StaticResource SubtleButton}" Width="28" Height="26" Padding="0"
+                            Click="ZoomOut_Click" ToolTip="Zoom out (Ctrl+-)">
+                        <ui:SymbolIcon Symbol="Subtract20" FontSize="15" />
+                    </Button>
+                    <Slider x:Name="ZoomSlider" Style="{StaticResource ZoomSlider}" Width="112" Minimum="25" Maximum="400"
+                            Value="100" Margin="4,0" ValueChanged="ZoomSlider_ValueChanged"
+                            ToolTip="Zoom level" />
+                    <Button x:Name="ZoomInButton" Style="{StaticResource SubtleButton}" Width="28" Height="26" Padding="0"
+                            Click="ZoomIn_Click" ToolTip="Zoom in (Ctrl++)">
+                        <ui:SymbolIcon Symbol="Add20" FontSize="15" />
+                    </Button>
+                    <Button x:Name="ZoomPercentButton" Style="{StaticResource SubtleButton}" Width="64" Height="26" Padding="0"
+                            Click="ZoomPercent_Click" ToolTip="Zoom presets">
+                        <TextBlock x:Name="ZoomPercentText" Text="100%" FontSize="12" />
+                        <Button.ContextMenu>
+                            <ContextMenu x:Name="ZoomMenu" Style="{StaticResource FlyoutMenu}" Placement="Top">
+                                <ContextMenu.Resources>
+                                    <Style TargetType="{x:Type MenuItem}" BasedOn="{StaticResource FlyoutMenuItem}" />
+                                </ContextMenu.Resources>
+                                <MenuItem Header="50%" Tag="50" Click="ZoomPreset_Click" />
+                                <MenuItem Header="75%" Tag="75" Click="ZoomPreset_Click" />
+                                <MenuItem Header="100%" Tag="100" Click="ZoomPreset_Click" />
+                                <MenuItem Header="125%" Tag="125" Click="ZoomPreset_Click" />
+                                <MenuItem Header="150%" Tag="150" Click="ZoomPreset_Click" />
+                                <MenuItem Header="200%" Tag="200" Click="ZoomPreset_Click" />
+                                <MenuItem Header="300%" Tag="300" Click="ZoomPreset_Click" />
+                                <MenuItem Header="400%" Tag="400" Click="ZoomPreset_Click" />
+                                <Separator />
+                                <MenuItem Header="Fit width" Tag="fitwidth" InputGestureText="Ctrl+2" Click="ZoomPreset_Click" />
+                                <MenuItem Header="Fit page" Tag="fitpage" InputGestureText="Ctrl+0" Click="ZoomPreset_Click" />
+                            </ContextMenu>
+                        </Button.ContextMenu>
+                    </Button>
+
+                    <Border Style="{StaticResource ToolbarSeparator}" Margin="6,0" />
+                    <Button x:Name="ThemeButton" Style="{StaticResource SubtleButton}" Width="32" Height="26" Padding="0"
+                            Click="ThemeButton_Click" ToolTip="Change theme">
+                        <ui:SymbolIcon x:Name="ThemeIcon" Symbol="WeatherMoon20" FontSize="16" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- ============================================================ Welcome screen -->
+        <Grid x:Name="WelcomePanel" Grid.Row="2" Panel.ZIndex="50" Background="{DynamicResource App.CanvasBackground}">
+            <Ellipse Width="680" Height="680" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-260,-320,0,0"
+                     Fill="{DynamicResource App.WelcomeGlow}" IsHitTestVisible="False">
+                <Ellipse.Effect><BlurEffect Radius="150" /></Ellipse.Effect>
+            </Ellipse>
+            <Ellipse Width="520" Height="520" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-190,-240"
+                     Fill="{DynamicResource App.WelcomeGlow}" IsHitTestVisible="False" Opacity="0.7">
+                <Ellipse.Effect><BlurEffect Radius="140" /></Ellipse.Effect>
+            </Ellipse>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Focusable="False">
+                <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="660" Margin="24,30,24,30">
+                    <Image Source="pack://application:,,,/assets/folio.png" Width="96" Height="96" HorizontalAlignment="Center"
+                           RenderOptions.BitmapScalingMode="HighQuality">
+                        <Image.Effect>
+                            <DropShadowEffect BlurRadius="28" ShadowDepth="8" Direction="270" Opacity="0.30" Color="#2563EB" />
+                        </Image.Effect>
+                    </Image>
+                    <TextBlock Text="Folio" FontSize="46" FontWeight="SemiBold" HorizontalAlignment="Center" Margin="0,10,0,0"
+                               Foreground="{DynamicResource App.TextPrimary}" />
+                    <TextBlock Text="A calm, focused PDF reader and annotator for Windows." FontSize="15.5"
+                               HorizontalAlignment="Center" Margin="0,4,0,0" TextAlignment="Center" TextWrapping="Wrap"
+                               Foreground="{DynamicResource App.TextSecondary}" />
+
+                    <Button Style="{StaticResource PrimaryButton}" Height="44" MinWidth="180" HorizontalAlignment="Center"
+                            Margin="0,26,0,0" Click="OpenButton_Click" ToolTip="Open a PDF (Ctrl+O)">
+                        <StackPanel Orientation="Horizontal">
+                            <ui:SymbolIcon Symbol="FolderOpen20" FontSize="19" Margin="0,0,8,0" />
+                            <TextBlock Text="Open PDF…" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center" />
+                        </StackPanel>
+                    </Button>
+                    <TextBlock Text="or drop a PDF anywhere in this window   ·   Ctrl+O" FontSize="12"
+                               HorizontalAlignment="Center" Margin="0,14,0,0" Foreground="{DynamicResource App.TextTertiary}" />
+                    <TextBlock Text="Open source under the MIT License  ·  Developed by Md Yahia Shawon" FontSize="11.5"
+                               HorizontalAlignment="Center" Margin="0,26,0,0" Foreground="{DynamicResource App.TextTertiary}" />
+
+                    <StackPanel x:Name="RecentSection" Margin="0,32,0,0" Visibility="Collapsed">
+                        <Grid Margin="6,0,6,8">
+                            <TextBlock Text="Recent" FontSize="12.5" FontWeight="SemiBold" Foreground="{DynamicResource App.TextTertiary}"
+                                       VerticalAlignment="Center" />
+                            <Border Height="1" Background="{DynamicResource App.Divider}" Margin="62,0,0,0" VerticalAlignment="Center" />
+                        </Grid>
+                        <StackPanel x:Name="RecentPanel" />
+                    </StackPanel>
+                </StackPanel>
+            </ScrollViewer>
+        </Grid>
+
+        <!-- ============================================================ Modal overlay -->
+        <Grid x:Name="OverlayRoot" Grid.RowSpan="4" Panel.ZIndex="200" Background="{DynamicResource App.OverlayScrim}"
+              Visibility="Collapsed" MouseLeftButtonDown="OverlayRoot_MouseLeftButtonDown">
+            <Border x:Name="OverlayCard" Background="{DynamicResource App.DialogBackground}"
+                    BorderBrush="{DynamicResource App.PopupBorder}" BorderThickness="1" CornerRadius="12"
+                    Padding="24" MinWidth="360" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Margin="24" MouseLeftButtonDown="OverlayCard_MouseLeftButtonDown">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="38" ShadowDepth="10" Direction="270" Opacity="0.36" Color="#000000" />
+                </Border.Effect>
+                <ContentControl x:Name="OverlayContent" Focusable="False" HorizontalContentAlignment="Stretch"
+                                VerticalContentAlignment="Stretch" />
+            </Border>
+        </Grid>
+
+        <!-- ============================================================ Toast -->
+        <Border x:Name="ToastHost" Grid.RowSpan="4" Panel.ZIndex="300" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Margin="0,0,0,52" Background="{DynamicResource App.ToastBackground}" BorderBrush="{DynamicResource App.ToastBorder}"
+                BorderThickness="1" CornerRadius="8" Padding="16,10" Visibility="Collapsed" IsHitTestVisible="False" Opacity="0">
+            <Border.RenderTransform><TranslateTransform x:Name="ToastOffset" Y="8" /></Border.RenderTransform>
+            <StackPanel Orientation="Horizontal">
+                <ui:SymbolIcon x:Name="ToastIcon" Symbol="CheckmarkCircle20" FontSize="16" Margin="0,0,8,0"
+                               Foreground="{DynamicResource App.ToastForeground}" />
+                <TextBlock x:Name="ToastText" Foreground="{DynamicResource App.ToastForeground}" FontSize="13"
+                           VerticalAlignment="Center" TextWrapping="NoWrap" />
+            </StackPanel>
+        </Border>
+    </Grid>
+</ui:FluentWindow>

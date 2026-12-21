@@ -1,0 +1,28 @@
+<Project>
+
+  <PropertyGroup>
+    <Version>1.0.0</Version>
+    <Product>Folio</Product>
+    <AssemblyTitle>Folio</AssemblyTitle>
+    <Company>Md Yahia Shawon</Company>
+    <Authors>Md Yahia Shawon</Authors>
+    <Description>Folio — a calm, focused PDF reader and annotator for Windows.</Description>
+    <Copyright>Copyright © 2026 Md Yahia Shawon</Copyright>
+    <PackageProjectUrl>https://github.com/yahiashawon</PackageProjectUrl>
+    <NeutralLanguage>en-US</NeutralLanguage>
+    <LangVersion>latest</LangVersion>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Deterministic>true</Deterministic>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>embedded</DebugType>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+    <NoWarn>$(NoWarn);CS1591;NU1701</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <AssemblyMetadata Include="Author" Value="Md Yahia Shawon" />
+    <AssemblyMetadata Include="GitHub" Value="https://github.com/yahiashawon" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,29 @@
+* text=auto
+
+# Source and documentation
+*.cs text
+*.xaml text
+*.csproj text
+*.props text
+*.slnx text eol=crlf
+*.manifest text
+*.ps1 text
+*.py text
+*.iss text
+*.md text
+*.yml text
+*.yaml text
+*.json text
+LICENSE text
+
+# Binary assets
+*.pdf binary
+*.dll binary
+*.lib binary
+*.exe binary
+*.ico binary
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.zip binary

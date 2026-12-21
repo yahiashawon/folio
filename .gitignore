@@ -1,0 +1,54 @@
+# Build output
+bin/
+obj/
+artifacts/
+dist/
+[Dd]ebug/
+[Rr]elease/
+x64/
+x86/
+[Ww][Ii][Nn]32/
+
+# third_party/pdfium/bin ships the PDFium runtime that builds copy to output.
+!third_party/pdfium/bin/
+!third_party/pdfium/bin/**
+
+# Test results and coverage
+TestResults/
+*.trx
+*.coverage
+*.coveragexml
+coverage*.json
+coverage*.xml
+coverage*.info
+
+# IDEs
+.vs/
+.idea/
+.vscode/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.swp
+*~
+
+# NuGet
+packages/
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.orig
+*.rej
+*.folio-backup
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store
