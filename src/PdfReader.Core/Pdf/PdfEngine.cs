@@ -1928,9 +1928,19 @@ public sealed class PdfEngine : IAsyncDisposable
     }
 
     public Task SaveAsync(long documentId, string targetPath, CancellationToken ct = default)
-        => Enqueue(() => SaveCore(GetEntry(documentId), targetPath), ct);
+        => SaveAsync(documentId, targetPath, null, null, false, ct);
 
-    private unsafe void SaveCore(DocEntry entry, string targetPath)
+    /// <summary>
+    /// Saves the document and, when <paramref name="transform"/> is supplied, lets the caller post-process the
+    /// serialized file (input path → output path) before it is validated, swapped in and reopened. The input file
+    /// may be modified in place when the callback returns the same path. Set <paramref name="clearPassword"/> when
+    /// the transform removes encryption; otherwise <paramref name="reopenPassword"/> (or the current password)
+    /// is used to reopen the saved file.
+    /// </summary>
+    public Task SaveAsync(long documentId, string targetPath, Func<string, string>? transform, string? reopenPassword = null, bool clearPassword = false, CancellationToken ct = default)
+        => Enqueue(() => SaveCore(GetEntry(documentId), targetPath, transform, reopenPassword, clearPassword), ct);
+
+    private unsafe void SaveCore(DocEntry entry, string targetPath, Func<string, string>? transform = null, string? reopenPassword = null, bool clearPassword = false)
     {
         string target = Path.GetFullPath(targetPath);
         string? dir = Path.GetDirectoryName(target);
@@ -1940,6 +1950,8 @@ public sealed class PdfEngine : IAsyncDisposable
             throw new PdfException("The destination is a folder, not a file.");
         bool samePath = string.Equals(target, entry.Path, StringComparison.OrdinalIgnoreCase);
         string temp = Path.Combine(dir, "." + Path.GetFileName(target) + "." + Guid.NewGuid().ToString("N")[..8] + ".folio.tmp");
+        string source = temp;
+        string? transformed = null;
 
         try
         {
@@ -1956,21 +1968,36 @@ public sealed class PdfEngine : IAsyncDisposable
                 fs.Flush(true);
                 if (ok == 0) throw new PdfException("The document could not be written.");
             }
+
+            // 1b. Optional caller post-processing (encryption, signatures, OCR, redaction, PDF/A, form data, ...).
+            if (transform is not null)
+            {
+                transformed = transform(temp);
+                if (!string.IsNullOrWhiteSpace(transformed))
+                {
+                    transformed = Path.GetFullPath(transformed);
+                    if (!File.Exists(transformed)) throw new PdfException("The saved copy transformation did not produce a file.");
+                    source = transformed;
+                }
+                else transformed = null;
+            }
         }
         catch
         {
             _saveStream = null;
             TryDelete(temp);
+            if (transformed is not null) TryDelete(transformed);
             throw;
         }
         finally { _saveStream = null; }
 
         string? backup = null;
         bool closed = false;
+        string? validationPassword = clearPassword ? null : reopenPassword ?? entry.Password;
         try
         {
             // 2. Validate by opening the temp file in a fresh PDFium document.
-            IntPtr check = LoadRaw(temp, entry.Password);
+            IntPtr check = LoadRaw(source, validationPassword);
             if (check == IntPtr.Zero)
                 throw new PdfException("The saved copy failed validation and was discarded.");
             try
@@ -1993,7 +2020,7 @@ public sealed class PdfEngine : IAsyncDisposable
             closed = true;
             try
             {
-                File.Move(temp, target, overwrite: true);
+                File.Move(source, target, overwrite: true);
             }
             catch (Exception ex)
             {
@@ -2010,6 +2037,8 @@ public sealed class PdfEngine : IAsyncDisposable
             // 5. Reopen the saved file under the same document id.
             try
             {
+                if (clearPassword) entry.Password = null;
+                else if (reopenPassword is not null) entry.Password = reopenPassword;
                 ReopenEntry(entry, target);
                 entry.Path = target;
                 entry.TouchedPages.Clear();
@@ -2026,6 +2055,7 @@ public sealed class PdfEngine : IAsyncDisposable
                 // Saving failed before the document was released; nothing to do.
             }
             TryDelete(temp);
+            if (transformed is not null && !string.Equals(transformed, temp, StringComparison.OrdinalIgnoreCase)) TryDelete(transformed);
         }
     }
 

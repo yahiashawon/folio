@@ -201,6 +201,8 @@ public sealed class DocumentView : FrameworkElement
     public event Action<int, PdfRect>? FreeTextCreateRequested;
     public event Action<int, PdfRect>? StampCreateRequested;
     public event Action<int, PdfRect>? SignatureCreateRequested;
+    public event Action<int, PdfRect>? RedactionRequested;
+    public event Action<int, PdfRect>? FormFieldRequested;
     public event Action<int, int>? FreeTextActivated;
     public event Action<int, int, FormFieldInfo>? FormFieldActivated;
     public event Action<string>? ErrorOccurred;
@@ -1276,8 +1278,32 @@ public sealed class DocumentView : FrameworkElement
         {
             var br = PdfRect.FromPoints(_boxStart.X, _boxStart.Y, _boxEnd.X, _boxEnd.Y);
             var d = ToDip(br);
-            var pen = new Pen(Res("App.Accent", 0xFF2563EB), 1.4) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) };
-            dc.DrawRoundedRectangle(Res("App.AccentSubtle", 0x242563EB), pen, d, 3, 3);
+            if (_boxTool == ToolKind.Redact)
+            {
+                var red = Res("App.Danger", 0xFFDC2626);
+                var rpen = new Pen(red, 1.6) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) };
+                dc.DrawRoundedRectangle(Res("App.DangerBannerBackground", 0x26DC2626), rpen, d, 2, 2);
+                var xpen = new Pen(red, 1.0) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round };
+                dc.DrawLine(xpen, new Point(d.Left + 2, d.Top + 2), new Point(d.Right - 2, d.Bottom - 2));
+                dc.DrawLine(xpen, new Point(d.Right - 2, d.Top + 2), new Point(d.Left + 2, d.Bottom - 2));
+                if (d.Width > 64 && d.Height > 22)
+                {
+                    var label = new FormattedText("Redact on release", System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                        new Typeface("Segoe UI"), 11, red, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                    dc.DrawText(label, new Point(d.Left + 4, d.Top + 2));
+                }
+            }
+            else
+            {
+                var pen = new Pen(Res("App.Accent", 0xFF2563EB), 1.4) { DashStyle = new DashStyle(new double[] { 4, 3 }, 0) };
+                dc.DrawRoundedRectangle(Res("App.AccentSubtle", 0x242563EB), pen, d, 3, 3);
+                if (_boxTool == ToolKind.FormField && d.Width > 70 && d.Height > 22)
+                {
+                    var label = new FormattedText("New form field", System.Globalization.CultureInfo.CurrentUICulture, FlowDirection.LeftToRight,
+                        new Typeface("Segoe UI"), 11, Res("App.Accent", 0xFF2563EB), VisualTreeHelper.GetDpi(this).PixelsPerDip);
+                    dc.DrawText(label, new Point(d.Left + 5, d.Top + 2));
+                }
+            }
             if (_boxTool == ToolKind.Signature && _pendingSignature is { } previewSig)
             {
                 // Ghost preview of the signature fitted inside the dragged box.
@@ -1858,6 +1884,8 @@ public sealed class DocumentView : FrameworkElement
                 break;
             case ToolKind.Typewriter:
             case ToolKind.Stamp:
+            case ToolKind.Redact:
+            case ToolKind.FormField:
                 if (!EnsureCanAnnotate(s)) return;
                 _boxTool = ActiveTool;
                 _boxPage = page;
@@ -2130,6 +2158,8 @@ public sealed class DocumentView : FrameworkElement
                 ToolKind.Typewriter => Cursors.IBeam,
                 ToolKind.Stamp => Cursors.Cross,
                 ToolKind.Form => Cursors.Arrow,
+                ToolKind.Redact => Cursors.Cross,
+                ToolKind.FormField => Cursors.Cross,
                 ToolKind.MarqueeZoom => Cursors.Cross,
                 ToolKind.Signature => Cursors.Cross,
                 _ => Cursors.IBeam,
@@ -2207,6 +2237,8 @@ public sealed class DocumentView : FrameworkElement
             {
                 if (tool == ToolKind.Typewriter) FreeTextCreateRequested?.Invoke(page, box);
                 else if (tool == ToolKind.Signature) SignatureCreateRequested?.Invoke(page, box);
+                else if (tool == ToolKind.Redact) RedactionRequested?.Invoke(page, box);
+                else if (tool == ToolKind.FormField) FormFieldRequested?.Invoke(page, box);
                 else StampCreateRequested?.Invoke(page, box);
             }
             return;
@@ -2286,8 +2318,10 @@ public sealed class DocumentView : FrameworkElement
         {
             var r = PdfRect.FromPoints(start.X, start.Y, end.X, end.Y);
             x = r.X; y = r.Y; w = r.Width; h = r.Height;
-            double minW = tool == ToolKind.Typewriter ? 60 : tool == ToolKind.Signature ? 46 : 110;
-            double minH = tool == ToolKind.Typewriter ? 26 : tool == ToolKind.Signature ? 20 : 40;
+            double minW = tool == ToolKind.Typewriter ? 60 : tool == ToolKind.Signature ? 46
+                : tool == ToolKind.Redact ? 10 : tool == ToolKind.FormField ? 24 : 110;
+            double minH = tool == ToolKind.Typewriter ? 26 : tool == ToolKind.Signature ? 20
+                : tool == ToolKind.Redact ? 8 : tool == ToolKind.FormField ? 16 : 40;
             if (w < minW) w = minW;
             if (h < minH) h = minH;
         }
@@ -2303,8 +2337,8 @@ public sealed class DocumentView : FrameworkElement
         }
         else
         {
-            w = tool == ToolKind.Typewriter ? 220 : 150;
-            h = tool == ToolKind.Typewriter ? 44 : 48;
+            w = tool == ToolKind.Typewriter ? 220 : tool == ToolKind.Redact ? 120 : tool == ToolKind.FormField ? 170 : 150;
+            h = tool == ToolKind.Typewriter ? 44 : tool == ToolKind.Redact ? 20 : tool == ToolKind.FormField ? 24 : 48;
             x = start.X;
             y = start.Y;
         }

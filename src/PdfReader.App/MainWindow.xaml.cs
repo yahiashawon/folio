@@ -78,6 +78,8 @@ public partial class MainWindow : FluentWindow
         DocView.StampCreateRequested += (page, rect) => _ = CreateStampAsync(page, rect);
         DocView.SignatureCreateRequested += (page, rect) => _ = CreateSignatureAsync(page, rect);
         DocView.FormFieldActivated += (page, index, field) => _ = HandleFormFieldAsync(page, index, field);
+        DocView.RedactionRequested += (page, rect) => _ = RedactAreaAsync(page, rect);
+        DocView.FormFieldRequested += (page, rect) => _ = AddFormFieldAsync(page, rect);
         DocView.AnnotationMenuFactory = BuildAnnotationMenu;
         DocView.ErrorOccurred += message => ShowToast(message, ToastKind.Warning);
 

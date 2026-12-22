@@ -16,6 +16,10 @@ public enum ToolKind
     Typewriter,
     Stamp,
     Form,
+    /// <summary>Drag a rectangle to remove the text, images and annotations inside it.</summary>
+    Redact,
+    /// <summary>Drag a rectangle to author a new form field.</summary>
+    FormField,
     MarqueeZoom,
     /// <summary>Places the chosen saved signature, initials or mark as drawn ink.</summary>
     Signature,

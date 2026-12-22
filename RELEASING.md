@@ -7,7 +7,7 @@ workflow checks that the Git tag matches it.
 
 ## 1. Prepare the release
 
-1. Update `<Version>` in `Directory.Build.props` (for example `1.0.0` → `1.0.1`).
+1. Update `<Version>` in `Directory.Build.props` (for example `1.2.0` → `2.0.0`).
 2. Move the `Unreleased` entries in `CHANGELOG.md` under the new version with
    today's date, and add the new comparison link at the bottom.
 3. If needed, update screenshots in `docs/screenshots/` and the README.
@@ -21,15 +21,15 @@ workflow checks that the Git tag matches it.
 
    ```powershell
    git add -A
-   git commit -m "Release v1.0.1"
+   git commit -m "Release v2.0.0"
    git push origin main
    ```
 
 ## 2. Tag and publish
 
 ```powershell
-git tag -a v1.0.1 -m "Folio 1.0.1"
-git push origin v1.0.1
+git tag -a v2.0.0 -m "Folio 2.0.0"
+git push origin v2.0.0
 ```
 
 Pushing a `v*` tag runs `.github/workflows/release.yml`, which:
@@ -53,8 +53,8 @@ If Actions is unavailable, run `tools\build.ps1` locally and create the release
 with the GitHub CLI:
 
 ```powershell
-gh release create v1.0.1 dist\Folio-Setup-1.0.1.exe artifacts\publish\Folio.exe `
-  --title "Folio 1.0.1" --generate-notes
+gh release create v2.0.0 dist\Folio-Setup-2.0.0.exe artifacts\publish\Folio.exe `
+  --title "Folio 2.0.0" --generate-notes
 ```
 
 (Include a `SHA256SUMS.txt` if you generate one.)

@@ -1,9 +1,9 @@
 ; Folio - Inno Setup installer script
 ; Build the publish output first (tools\build.ps1 does this for you), then compile with:
-;   ISCC.exe /DMyAppVersion=1.2.0 installer\Folio.iss
+;   ISCC.exe /DMyAppVersion=2.0.0 installer\Folio.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "1.2.0"
+  #define MyAppVersion "2.0.0"
 #endif
 
 #define MyAppName "Folio"
@@ -73,6 +73,8 @@ Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreve
 Source: "..\third_party\pdfium\LICENSE"; DestDir: "{app}\licenses"; DestName: "pdfium-binaries-LICENSE.txt"; Flags: ignoreversion
 Source: "..\third_party\pdfium\VERSION"; DestDir: "{app}\licenses"; DestName: "pdfium-VERSION.txt"; Flags: ignoreversion
 Source: "..\third_party\pdfium\licenses\*"; DestDir: "{app}\licenses\pdfium"; Flags: ignoreversion recursesubdirs createallsubdirs
+Source: "..\third_party\bouncycastle\LICENSE.md"; DestDir: "{app}\licenses"; DestName: "bouncycastle-LICENSE.txt"; Flags: ignoreversion
+Source: "..\third_party\jint\LICENSE.txt"; DestDir: "{app}\licenses"; DestName: "jint-LICENSE.txt"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; Comment: "Folio - a calm, focused PDF reader"

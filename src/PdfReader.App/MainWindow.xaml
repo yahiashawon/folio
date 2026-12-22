@@ -252,6 +252,40 @@
                                     <MenuItem.Icon><ui:SymbolIcon Symbol="Delete20" FontSize="16" /></MenuItem.Icon>
                                 </MenuItem>
                                 <Separator />
+                                <MenuItem Header="Pro tools">
+                                    <MenuItem Header="Security and signatures">
+                                        <MenuItem Header="Password and permissions…" Tag="protect" Click="ProCommand_Click" />
+                                        <MenuItem Header="Remove password security…" Tag="remove-security" Click="ProCommand_Click" />
+                                        <MenuItem Header="Add digital signature…" Tag="sign" Click="ProCommand_Click" />
+                                        <MenuItem Header="Validate digital signatures…" Tag="validate-signatures" Click="ProCommand_Click" />
+                                    </MenuItem>
+                                    <MenuItem Header="Edit content">
+                                        <MenuItem Header="Redact area (drag on page)" Tag="redact-tool" Click="ProCommand_Click" />
+                                        <MenuItem Header="Edit text line…" Tag="edit-text" Click="ProCommand_Click" />
+                                        <MenuItem Header="Images on this page…" Tag="images" Click="ProCommand_Click" />
+                                        <MenuItem Header="Recognize text (OCR)…" Tag="ocr" Click="ProCommand_Click" />
+                                    </MenuItem>
+                                    <MenuItem Header="Forms">
+                                        <MenuItem Header="Add form field (drag on page)" Tag="form-field-tool" Click="ProCommand_Click" />
+                                        <MenuItem Header="Remove form field…" Tag="form-remove" Click="ProCommand_Click" />
+                                        <MenuItem Header="Form JavaScript (sandbox preview)…" Tag="form-js" Click="ProCommand_Click" />
+                                        <MenuItem Header="XFA form data…" Tag="xfa" Click="ProCommand_Click" />
+                                    </MenuItem>
+                                    <MenuItem Header="Accessibility and preflight">
+                                        <MenuItem Header="Preflight / PDF-A check…" Tag="preflight" Click="ProCommand_Click" />
+                                        <MenuItem Header="Accessibility check…" Tag="accessibility" Click="ProCommand_Click" />
+                                    </MenuItem>
+                                    <MenuItem Header="Prepress and compare">
+                                        <MenuItem Header="Compare with another PDF…" Tag="compare" Click="ProCommand_Click" />
+                                        <MenuItem Header="Convert colours to CMYK…" Tag="convert-cmyk" Click="ProCommand_Click" />
+                                        <MenuItem Header="Export separation plates…" Tag="separations" Click="ProCommand_Click" />
+                                    </MenuItem>
+                                    <MenuItem Header="WebDAV">
+                                        <MenuItem Header="Upload to WebDAV…" Tag="webdav-upload" Click="ProCommand_Click" />
+                                        <MenuItem Header="Download from WebDAV…" Tag="webdav-download" Click="ProCommand_Click" />
+                                    </MenuItem>
+                                </MenuItem>
+                                <Separator />
                                 <MenuItem Header="Settings" Click="Settings_Click">
                                     <MenuItem.Icon><ui:SymbolIcon Symbol="Settings20" FontSize="16" /></MenuItem.Icon>
                                 </MenuItem>
@@ -642,8 +676,11 @@
                 <Border.Effect>
                     <DropShadowEffect BlurRadius="38" ShadowDepth="10" Direction="270" Opacity="0.36" Color="#000000" />
                 </Border.Effect>
-                <ContentControl x:Name="OverlayContent" Focusable="False" HorizontalContentAlignment="Stretch"
-                                VerticalContentAlignment="Stretch" />
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                              Focusable="False" PanningMode="VerticalOnly">
+                    <ContentControl x:Name="OverlayContent" Focusable="False" HorizontalContentAlignment="Stretch"
+                                    VerticalContentAlignment="Stretch" />
+                </ScrollViewer>
             </Border>
         </Grid>
 

@@ -12,4 +12,9 @@
     <None Include="..\..\third_party\pdfium\bin\pdfium.dll" Link="pdfium.dll" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
+    <PackageReference Include="Jint" Version="4.18.2" />
+  </ItemGroup>
+
 </Project>

@@ -7,6 +7,47 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-22
+
+Pro toolkit: document security, cryptographic signatures, content editing, OCR, preflight and accessibility, compare, forms, prepress and WebDAV, built on a new in-house PDF toolkit.
+
+### Added
+
+- **Pro tools menu** - a nested **Pro tools** submenu under **More** groups Security and signatures, Edit content, Forms, Accessibility and preflight, Prepress and compare, and WebDAV.
+- **Built-in PDF toolkit** - a new `PdfKit` (PDF parser, writer, incremental updates, filters, object streams and standard security handler) written for Folio under the MIT License, so the Pro features do not depend on any AGPL library. New permissive dependencies: **BouncyCastle.Cryptography 2.7.0** (MIT) for CMS/PKCS#7 and RFC 3161, and **Jint 4.18.2** (BSD-2-Clause) for the sandboxed form JavaScript preview.
+- **Password security and permissions** - add, change or remove an open password and a permissions (owner) password with AES-256 (revision 6), AES-128 (revision 4) or RC4-128 (revision 3). Choose whether readers may print, copy text and graphics, edit content, comment and annotate, fill forms, use screen readers/accessibility, assemble pages and print in high quality; a blank open password applies restrictions only. Existing encrypted documents are re-encrypted or decrypted with the password you opened them with. Remove password security turns an encrypted file into an unencrypted one after confirmation.
+- **Cryptographic digital signatures** - sign an unencrypted PDF with a real CMS/PKCS#7 detached signature (`adbe.pkcs7.detached`, SHA-256) using a PFX/P12 file or a personal certificate with private key from the Windows Current User certificate store (including hardware-backed CNG/smartcard keys). Set reason, location and contact info; add an optional visible signature field (showing the signer name and time, or a saved Fill & Sign ink profile) or sign invisibly; request an RFC 3161 timestamp from a TSA URL; certify the document with a DocMDP certification level 1, 2 or 3. Folio refuses to sign encrypted documents or to certify an already certified document.
+- **Digital signature validation** - checks every signature in the saved document: CMS digest, signer signature, certificate chain against the Windows trusted roots, whether the document changed after signing (whole-document coverage), certification level and any RFC 3161 timestamp token (validity, time, TSA and trust). The result dialog lists signer, signing time, reason, location and validity. Revocation is not checked automatically.
+- **Edit text line** - choose a text line on the current saved page and replace it. The whole line is rewritten at the same position with standard Helvetica or Helvetica-Bold (WinAnsi), keeping the original text colour (converted to RGB) and bold weight. Available for encrypted files when editing is permitted.
+- **Permanent redaction** - choose **Redact area** and drag a rectangle on the page. After a confirmation that the content is removed from the file rather than covered, the operation rewrites the PDF without the text runs, image objects and annotations inside the rectangle. It cannot be undone after saving.
+- **Image editing** - list the image XObjects on the current page (resource name, pixel size, filter, colour space, placement count); replace the selected image with a PNG, JPEG, BMP or TIFF (up to 40 megapixels; transparency preserved) or delete it from the content stream and resources.
+- **Recognize text (OCR)** - on-device OCR through the Windows OCR engine (`Windows.Media.Ocr`) for the current page, all pages or a page range, using the OCR language packs installed in Windows. Recognized words are added as invisible render-mode-3 text drawn over the rendered page, so search and copy find them without changing the printed page. Nothing is uploaded.
+- **Preflight / PDF-A** - a built-in best-effort check for encryption, missing XMP metadata, missing PDF/A output intent, non-embedded fonts, JavaScript/actions, LZW streams and metadata/structure. **Repair & save as PDF/A** removes encryption, JavaScript and actions, re-encodes LZW streams, embeds the Windows sRGB ICC profile as output intent, writes XMP metadata (`pdfaid:part 2`, `pdfaid:conformance B`) and sets language/title and DisplayDocTitle; remaining issues are reported honestly.
+- **Accessibility check and auto-tag** - audits document language, viewer display title, structure tree, tagged pages, marked-content references, structure elements, figures without alt text and headings, with a 0-100 score. **Auto-tag & save** wraps painted text blocks in marked content, builds a `Document > Part > P` structure tree with ParentTree entries and sets `/Lang`, `/MarkInfo` and `/ViewerPreferences /DisplayDocTitle`.
+- **Compare documents** - compares the current document (including unsaved changes) with another PDF, prompting for the other file's password when needed. Each page is checked with a PDFium text diff (LCS line changes) and a low-resolution rendered pixel comparison; the report lists differing pages, similarity, pixel difference and text changes.
+- **Form authoring** - drag a rectangle with **Add form field** to create a text field, check box, drop-down, list box or radio group with a unique name, optional tooltip, initial value/checked state, multiline text and choice options. **Remove form field** detaches a named field and its widgets. Fields are real AcroForm widgets with appearance streams.
+- **Form JavaScript sandbox** - run Acrobat-style form scripts locally in the embedded Jint engine against a field dictionary: `getField(name).value` / `.valueAsString`, `event.value/name/type`, `AFSimple_Calculate('SUM'|'PRD'|'AVG'|'MIN'|'MAX', ...)`, `AFPercent_Format`, `AFNumber_Format`, `app.alert` and `console.println`. No file, network or CLR access, with loop and memory limits. Results are a preview only and are not written back to the document.
+- **XFA form data** - read the fields in the XFA datasets packet, edit them and add or update nodes by dot-separated path; the datasets XML is written back while the template is preserved.
+- **Prepress output** - **Convert colours to CMYK** rewrites vector/text colour operators to DeviceCMYK and reports skipped images and form XObjects. **Export separation plates** writes single-ink preview plates derived from colour operators into a folder.
+- **WebDAV upload and download** - upload the saved current PDF to any WebDAV server (Basic authentication; intermediate folders are created with MKCOL), or browse remote folders, download a PDF and open it. Your own server is required; credentials are not stored.
+- **Tests** - 24 new xUnit tests (50 in total) cover text listing/editing and colour/bold retention, redaction, OCR text layers, image list/replace/delete, CMYK conversion and separations, auto-tag, password algorithms and re-encryption, visible/invisible/certified/two-signer signatures, tamper detection with PDFium still opening signed files, preflight validation and repair, compare, form authoring, JavaScript sandbox, XFA editing, embedded-file extraction, loopback WebDAV and save-transform encryption/decryption/redaction pipelines.
+
+### Changed
+
+- Document saves used by Pro tools now support a transform callback that rewrites the serialized copy before validation, backup and atomic replacement; the shell reopens the transformed document and refreshes metadata, password state and the page view.
+- Long overlay dialogs are hosted in a scroll viewer so they remain usable on short windows.
+- Fill & Sign drawn ink remains a visual signature; cryptographic signing is separate and lives in **Pro tools > Security and signatures**.
+
+### Fixed
+
+- Replacing a text line now keeps the original non-stroking fill colour and bold weight instead of falling back to dark regular Helvetica.
+- Flat list boxes clip their scrolling content to their bounds, so rows no longer overlap neighbouring dialog controls.
+
+### Notes
+
+- Folio is still an independent, MIT-licensed application built on PDFium and .NET, with no Adobe code, assets or branding.
+- Honest limits: no dynamic XFA renderer or XFA layout engine, no 3D/rich-media renderer, no colour-managed/ICC separation pipeline, no OCR without Windows OCR language packs, no automatic revocation checking in signature validation, no full veraPDF/ISO PDF-A certification, no embedding of fonts missing from the source file, and Form JavaScript is a preview sandbox rather than a complete Acrobat JavaScript engine. See the README for the full limitations list.
+
 ## [1.2.0] - 2026-12-22
 
 Comments & review workflow plus Fill & Sign.
@@ -79,7 +120,8 @@ First public release.
 - Per-user installer (no administrator rights required) shipping a single self-contained `Folio.exe`, Start Menu shortcut, optional desktop shortcut, optional `.pdf` association, MIT license page, and a clean uninstaller.
 - Open-source project infrastructure: MIT License, contributor and security guides, CI workflow, and a tag-driven release workflow that builds the installer, `Folio.exe`, and SHA-256 checksums.
 
-[Unreleased]: https://github.com/yahiashawon/folio/compare/v1.2.0...HEAD
+[Unreleased]: https://github.com/yahiashawon/folio/compare/v2.0.0...HEAD
+[2.0.0]: https://github.com/yahiashawon/folio/releases/tag/v2.0.0
 [1.2.0]: https://github.com/yahiashawon/folio/releases/tag/v1.2.0
 [1.1.0]: https://github.com/yahiashawon/folio/releases/tag/v1.1.0
 [1.0.0]: https://github.com/yahiashawon/folio/releases/tag/v1.0.0

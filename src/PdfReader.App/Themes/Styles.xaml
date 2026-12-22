@@ -1078,6 +1078,7 @@
     </Style>
 
     <Style x:Key="FlatListBox" TargetType="{x:Type ListBox}" BasedOn="{StaticResource ThumbListBox}">
+        <Setter Property="ClipToBounds" Value="True" />
         <Setter Property="ItemContainerStyle">
             <Setter.Value>
                 <Style TargetType="{x:Type ListBoxItem}">

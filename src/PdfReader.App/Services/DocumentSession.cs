@@ -37,7 +37,7 @@ public sealed class DocumentSession : INotifyPropertyChanged
 
     public DocumentInfo Info { get; private set; }
     public long DocumentId => Info.Id;
-    public string? Password { get; }
+    public string? Password { get; private set; }
     public string FilePath => Info.FilePath;
     public string FileName => Info.FileName;
     public int PageCount => Info.PageCount;
@@ -501,15 +501,28 @@ public sealed class DocumentSession : INotifyPropertyChanged
     // ------------------------------------------------------------------ saving
 
     /// <summary>Saves the document, overwriting when <paramref name="targetPath"/> equals the open path.</summary>
-    public async Task SaveAsync(string targetPath)
+    public Task SaveAsync(string targetPath) => SaveCoreAsync(targetPath, null, null, false);
+
+    /// <summary>
+    /// Saves through a post-processing step (encryption, signature, redaction, OCR, PDF/A, XFA, ...).
+    /// The transform receives the serialized temp file and returns the file to install. When the new file uses a
+    /// different password, pass <paramref name="newPassword"/> so the session can reopen it. Set
+    /// <paramref name="clearPassword"/> when the transform removes encryption from the document.
+    /// </summary>
+    public Task SaveWithTransformAsync(Func<string, string> transform, string? newPassword = null, string? targetPath = null, bool clearPassword = false)
+        => SaveCoreAsync(targetPath ?? FilePath, transform, newPassword, clearPassword);
+
+    private async Task SaveCoreAsync(string targetPath, Func<string, string>? transform, string? newPassword, bool clearPassword)
     {
         var engine = PdfEngine.Instance;
-        await engine.SaveAsync(DocumentId, targetPath);
+        await engine.SaveAsync(DocumentId, targetPath, transform, newPassword, clearPassword);
 
         // The engine now operates on the saved file; refresh our document facts (same document id).
         var full = Path.GetFullPath(targetPath);
-        var info = await engine.OpenAsync(full, Password); // cheap probe to pick up fresh metadata; immediately closed below
+        string? password = clearPassword ? null : newPassword ?? Password;
+        var info = await engine.OpenAsync(full, password); // cheap probe to pick up fresh metadata; immediately closed below
         await engine.CloseAsync(info.Id);
+        Password = password;
         Info = info with { Id = DocumentId };
         _annotations.Clear();
         _links.Clear();
