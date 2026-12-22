@@ -1,9 +1,9 @@
 ; Folio - Inno Setup installer script
 ; Build the publish output first (tools\build.ps1 does this for you), then compile with:
-;   ISCC.exe /DMyAppVersion=2.1.0 installer\Folio.iss
+;   ISCC.exe /DMyAppVersion=2.2.0 installer\Folio.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "2.1.0"
+  #define MyAppVersion "2.2.0"
 #endif
 
 #define MyAppName "Folio"

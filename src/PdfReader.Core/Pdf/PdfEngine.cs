@@ -1930,19 +1930,20 @@ public sealed class PdfEngine : IAsyncDisposable
     }
 
     public Task SaveAsync(long documentId, string targetPath, CancellationToken ct = default)
-        => SaveAsync(documentId, targetPath, null, null, false, ct);
+        => SaveAsync(documentId, targetPath, null, null, false, false, ct);
 
     /// <summary>
     /// Saves the document and, when <paramref name="transform"/> is supplied, lets the caller post-process the
     /// serialized file (input path → output path) before it is validated, swapped in and reopened. The input file
     /// may be modified in place when the callback returns the same path. Set <paramref name="clearPassword"/> when
     /// the transform removes encryption; otherwise <paramref name="reopenPassword"/> (or the current password)
-    /// is used to reopen the saved file.
+    /// is used to reopen the saved file. Set <paramref name="allowPageCountChange"/> only for page-organizer
+    /// transforms that legitimately add, remove or duplicate pages.
     /// </summary>
-    public Task SaveAsync(long documentId, string targetPath, Func<string, string>? transform, string? reopenPassword = null, bool clearPassword = false, CancellationToken ct = default)
-        => Enqueue(() => SaveCore(GetEntry(documentId), targetPath, transform, reopenPassword, clearPassword), ct);
+    public Task SaveAsync(long documentId, string targetPath, Func<string, string>? transform, string? reopenPassword = null, bool clearPassword = false, bool allowPageCountChange = false, CancellationToken ct = default)
+        => Enqueue(() => SaveCore(GetEntry(documentId), targetPath, transform, reopenPassword, clearPassword, allowPageCountChange), ct);
 
-    private unsafe void SaveCore(DocEntry entry, string targetPath, Func<string, string>? transform = null, string? reopenPassword = null, bool clearPassword = false)
+    private unsafe void SaveCore(DocEntry entry, string targetPath, Func<string, string>? transform = null, string? reopenPassword = null, bool clearPassword = false, bool allowPageCountChange = false)
     {
         string target = Path.GetFullPath(targetPath);
         string? dir = Path.GetDirectoryName(target);
@@ -2004,8 +2005,11 @@ public sealed class PdfEngine : IAsyncDisposable
                 throw new PdfException("The saved copy failed validation and was discarded.");
             try
             {
-                if (FPDF_GetPageCount(check) != entry.PageCount)
-                    throw new PdfException("The saved copy failed validation (page count mismatch).");
+                int pageCount = FPDF_GetPageCount(check);
+                if (allowPageCountChange ? pageCount <= 0 : pageCount != entry.PageCount)
+                    throw new PdfException(allowPageCountChange
+                        ? "The saved copy failed validation (no pages)."
+                        : "The saved copy failed validation (page count mismatch).");
             }
             finally { FPDF_CloseDocument(check); }
 

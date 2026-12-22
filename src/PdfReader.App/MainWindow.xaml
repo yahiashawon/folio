@@ -253,6 +253,14 @@
                                 </MenuItem>
                                 <Separator />
                                 <MenuItem Header="Pro tools">
+                                    <MenuItem Header="Pages and document">
+                                        <MenuItem Header="Organize pages…" Tag="organize-pages" Click="ProCommand_Click" />
+                                        <MenuItem Header="Headers &amp; footers…" Tag="header-footer" Click="ProCommand_Click" />
+                                        <MenuItem Header="Watermark…" Tag="watermark" Click="ProCommand_Click" />
+                                        <MenuItem Header="Bates numbering…" Tag="bates" Click="ProCommand_Click" />
+                                        <MenuItem Header="Bookmarks…" Tag="bookmarks" Click="ProCommand_Click" />
+                                        <MenuItem Header="Edit document properties…" Tag="metadata" Click="ProCommand_Click" />
+                                    </MenuItem>
                                     <MenuItem Header="Security and signatures">
                                         <MenuItem Header="Password and permissions…" Tag="protect" Click="ProCommand_Click" />
                                         <MenuItem Header="Remove password security…" Tag="remove-security" Click="ProCommand_Click" />

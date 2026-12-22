@@ -73,6 +73,12 @@ public partial class MainWindow
                 case "xfa": await XfaAsync(s); break;
                 case "convert-cmyk": await ConvertCmykAsync(s); break;
                 case "separations": await SeparationsAsync(s); break;
+                case "organize-pages": await OrganizePagesAsync(s); break;
+                case "bookmarks": await BookmarksAsync(s); break;
+                case "metadata": await MetadataAsync(s); break;
+                case "header-footer": await HeaderFooterAsync(s); break;
+                case "watermark": await WatermarkAsync(s); break;
+                case "bates": await BatesAsync(s); break;
             }
         }
         catch (Exception ex)
@@ -95,7 +101,7 @@ public partial class MainWindow
 
     /// <summary>Runs a save through a PDF toolkit transform and refreshes the shell afterwards. Returns true on success.</summary>
     private async Task<bool> SaveTransformAsync(DocumentSession s, string failTitle, Func<string, string, string?> transform,
-        string successToast, string? newPassword = null, bool clearPassword = false)
+        string successToast, string? newPassword = null, bool clearPassword = false, bool allowPageCountChange = false)
     {
         try
         {
@@ -105,7 +111,7 @@ public partial class MainWindow
                 string output = ProOut(input);
                 custom = transform(input, output);
                 return output;
-            }, newPassword, null, clearPassword);
+            }, newPassword, null, clearPassword, allowPageCountChange);
             string shown = string.IsNullOrWhiteSpace(custom) ? successToast : custom!;
             if (clearPassword) shown += " Password security was removed.";
             AppState.Current.AddRecent(s.Info);
@@ -126,10 +132,10 @@ public partial class MainWindow
     /// encrypted, the rewritten file is unencrypted, so the session is reopened without a password and the
     /// toast says so.
     /// </summary>
-    private Task<bool> SaveContentTransformAsync(DocumentSession s, string failTitle, Func<string, string, string?> transform, string successToast)
+    private Task<bool> SaveContentTransformAsync(DocumentSession s, string failTitle, Func<string, string, string?> transform, string successToast, bool allowPageCountChange = false)
         => s.Info.IsEncrypted
-            ? SaveTransformAsync(s, failTitle, transform, successToast, null, clearPassword: true)
-            : SaveTransformAsync(s, failTitle, transform, successToast);
+            ? SaveTransformAsync(s, failTitle, transform, successToast, null, clearPassword: true, allowPageCountChange: allowPageCountChange)
+            : SaveTransformAsync(s, failTitle, transform, successToast, allowPageCountChange: allowPageCountChange);
 
     /// <summary>Serializes the current in-memory document (including unsaved changes) to a private temp copy for read-only inspection.</summary>
     private async Task<string> SerializeTempAsync(DocumentSession s)

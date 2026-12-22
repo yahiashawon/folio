@@ -7,6 +7,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.2.0] - 2026-12-23
+
+Document tools: page organizer, bookmarks editor, document properties, headers & footers, watermarks and Bates numbering.
+
+### Added
+
+- **Organize pages** - **Pro tools > Pages and document > Organize pages...** opens a plan for the whole document: move pages up or down, rotate left or right, duplicate pages, insert blank pages sized like the selected page, or delete pages, then apply everything at once. The saved file is rewritten at the page-tree level (content is moved, not re-rendered), the open tab refreshes its page count and view, and the usual `.folio-backup` is kept. Duplicated pages are deep-cloned with their content streams kept lazy, so large embedded images and fonts are not pulled into memory before the output is written.
+- **Bookmarks editor** - list the document's outline, add, update, delete and reorder entries with a title, destination page, nesting level, bold/italic style and open/closed state. Saves a real `/Outlines` tree that PDFium and other readers display; saving an empty list removes the outline.
+- **Document properties editor** - edit Title, Author, Subject, Keywords, Creator, Producer, CreationDate, ModDate and the document language (`/Lang`). Empty fields are removed, and non-Latin text is written as UTF-16 strings.
+- **Headers & footers** - add left, centre and right header and footer text to all pages or a page range, with `{page}`, `{pages}`, `{date}`, `{time}`, `{title}`, `{filename}`, `{author}` and `{subject}` tokens, font size, margin, colour, bold and opacity.
+- **Watermark** - add centred or tiled text with adjustable font size, angle, colour, bold, opacity, page range, and placement over or behind the page content.
+- **Bates numbering** - add a sequential prefix/number/suffix stamp on each page in a range, with start number, zero-padded digit count, six positions, font size, margin, colour, bold and opacity.
+- **Rotation-aware overlays and geometry** - headers, footers, watermarks, Bates numbers and the shared display-space helpers are placed in display coordinates, so they read upright on pages with an intrinsic `/Rotate` of 90, 180 or 270 degrees. `/Rotate` values inherited from parent page-tree nodes are now honoured too.
+- **Tests** - seven new xUnit tests (57 in total) cover page plans (reorder, duplicate, blank pages, rotate, delete), extract/insert/split, headers/footers/watermarks/Bates text in the saved file, overlay geometry on a rotated page, bookmark round-trip through PDFium's outline reader, metadata round-trip and clearing, and engine saves that accept a changed page count only when the caller allows it.
+
+### Changed
+
+- `PdfEngine.SaveAsync` and `DocumentSession.SaveWithTransformAsync` accept `allowPageCountChange` for page-organizer transforms; by default a save whose page count no longer matches is still rejected during validation.
+- Page cloning (duplicate, extract, insert pages) wraps existing streams lazily instead of reading them into memory.
+
+### Fixed
+
+- `PageBox.From` treated `/Rotate` (stored in degrees) as if it were quarter turns, which mis-mapped display coordinates on pages rotated by 90/180/270 degrees. It now converts degrees to quarter turns and reads inherited `/Rotate`.
+
+### Notes
+
+- Overlay text uses the built-in Helvetica / Helvetica-Bold (WinAnsi) fonts, like the OCR and Edit text line tools; characters outside WinAnsi appear as `?`.
+- Organize pages rewrites the page tree. Outline bookmarks that point at surviving page objects keep working, but destinations (or form-field parents) that point at deleted pages are not remapped; review bookmarks and form fields after deleting pages that they reference.
+
 ## [2.1.0] - 2026-12-22
 
 Offline-only toolkit and large-document robustness.
@@ -139,7 +168,8 @@ First public release.
 - Per-user installer (no administrator rights required) shipping a single self-contained `Folio.exe`, Start Menu shortcut, optional desktop shortcut, optional `.pdf` association, MIT license page, and a clean uninstaller.
 - Open-source project infrastructure: MIT License, contributor and security guides, CI workflow, and a tag-driven release workflow that builds the installer, `Folio.exe`, and SHA-256 checksums.
 
-[Unreleased]: https://github.com/yahiashawon/folio/compare/v2.1.0...HEAD
+[Unreleased]: https://github.com/yahiashawon/folio/compare/v2.2.0...HEAD
+[2.2.0]: https://github.com/yahiashawon/folio/releases/tag/v2.2.0
 [2.1.0]: https://github.com/yahiashawon/folio/releases/tag/v2.1.0
 [2.0.0]: https://github.com/yahiashawon/folio/releases/tag/v2.0.0
 [1.2.0]: https://github.com/yahiashawon/folio/releases/tag/v1.2.0

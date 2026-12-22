@@ -152,6 +152,22 @@ public sealed class PdfStream : PdfObj
 
     public PdfStream(PdfDict dict, byte[] raw) { Dict = dict; _raw = raw; }
 
+    /// <summary>
+    /// Wraps the same encoded bytes as <paramref name="source"/> without loading them. Used when cloning pages
+    /// (duplicate/extract/insert) so large image or font streams stay on disk until the output is written.
+    /// </summary>
+    internal PdfStream(PdfDict dict, PdfStream source)
+    {
+        Dict = dict;
+        if (source._raw is not null) { _raw = source._raw; return; }
+        _lazyFile = source._lazyFile;
+        _lazyOffset = source._lazyOffset;
+        _lazyLength = source._lazyLength;
+        _lazyObjNum = source._lazyObjNum;
+        _lazyGen = source._lazyGen;
+        _lazyEncrypted = source._lazyEncrypted;
+    }
+
     internal PdfStream(PdfDict dict, PdfFile file, int offset, int length, int objNum, int gen, bool encrypted)
     {
         Dict = dict;

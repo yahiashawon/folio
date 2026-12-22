@@ -46,8 +46,17 @@ public readonly record struct PageBox(double L, double B, double R, double T, in
         }
         if (r < l) (l, r) = (r, l);
         if (t < b) (b, t) = (t, b);
-        double rot = PdfFile.Num(file.Resolve(page["Rotate"]));
-        int ri = (((int)Math.Round(rot) % 4) + 4) % 4;
+        double rot = 0;
+        PdfObj? rotNode = page;
+        for (int guard = 0; rotNode is not null && guard < 32; guard++)
+        {
+            var d = file.Resolve(rotNode) as PdfDict;
+            if (d is null) break;
+            if (d["Rotate"] is { } rv && file.Resolve(rv) is PdfNum rn) { rot = rn.Value; break; }
+            rotNode = d["Parent"];
+        }
+        // /Rotate is stored in degrees (multiples of 90); keep it as quarter turns for the display-space helpers.
+        int ri = (((int)Math.Round(rot / 90.0) % 4) + 4) % 4;
         return new PageBox(l, b, r, t, ri);
     }
 

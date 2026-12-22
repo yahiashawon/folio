@@ -509,13 +509,13 @@ public sealed class DocumentSession : INotifyPropertyChanged
     /// different password, pass <paramref name="newPassword"/> so the session can reopen it. Set
     /// <paramref name="clearPassword"/> when the transform removes encryption from the document.
     /// </summary>
-    public Task SaveWithTransformAsync(Func<string, string> transform, string? newPassword = null, string? targetPath = null, bool clearPassword = false)
-        => SaveCoreAsync(targetPath ?? FilePath, transform, newPassword, clearPassword);
+    public Task SaveWithTransformAsync(Func<string, string> transform, string? newPassword = null, string? targetPath = null, bool clearPassword = false, bool allowPageCountChange = false)
+        => SaveCoreAsync(targetPath ?? FilePath, transform, newPassword, clearPassword, allowPageCountChange);
 
-    private async Task SaveCoreAsync(string targetPath, Func<string, string>? transform, string? newPassword, bool clearPassword)
+    private async Task SaveCoreAsync(string targetPath, Func<string, string>? transform, string? newPassword, bool clearPassword, bool allowPageCountChange = false)
     {
         var engine = PdfEngine.Instance;
-        await engine.SaveAsync(DocumentId, targetPath, transform, newPassword, clearPassword);
+        await engine.SaveAsync(DocumentId, targetPath, transform, newPassword, clearPassword, allowPageCountChange);
 
         // The engine now operates on the saved file; refresh our document facts (same document id).
         var full = Path.GetFullPath(targetPath);
@@ -528,6 +528,7 @@ public sealed class DocumentSession : INotifyPropertyChanged
         _links.Clear();
         _texts.Clear();
         IsDirty = false;
+        CurrentPage = CurrentPage; // clamp to the (possibly changed) page count and notify the shell
         OnPropertyChanged(nameof(Info));
         OnPropertyChanged(nameof(FilePath));
         OnPropertyChanged(nameof(FileName));
