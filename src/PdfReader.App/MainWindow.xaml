@@ -280,10 +280,6 @@
                                         <MenuItem Header="Convert colours to CMYK…" Tag="convert-cmyk" Click="ProCommand_Click" />
                                         <MenuItem Header="Export separation plates…" Tag="separations" Click="ProCommand_Click" />
                                     </MenuItem>
-                                    <MenuItem Header="WebDAV">
-                                        <MenuItem Header="Upload to WebDAV…" Tag="webdav-upload" Click="ProCommand_Click" />
-                                        <MenuItem Header="Download from WebDAV…" Tag="webdav-download" Click="ProCommand_Click" />
-                                    </MenuItem>
                                 </MenuItem>
                                 <Separator />
                                 <MenuItem Header="Settings" Click="Settings_Click">

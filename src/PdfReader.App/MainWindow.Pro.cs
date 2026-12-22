@@ -13,7 +13,7 @@ namespace PdfReader.App;
 
 // Pro tools (added in 2.0): password security and permissions, cryptographic signatures, redaction,
 // text and image editing, Windows OCR, preflight/PDF-A, accessibility tagging, document compare,
-// form authoring and JavaScript, XFA data, colour conversion/separations and WebDAV transfer.
+// form authoring and JavaScript, XFA data, and colour conversion and separations. Everything runs offline.
 public partial class MainWindow
 {
     private string? _lastOcrLanguage;
@@ -73,8 +73,6 @@ public partial class MainWindow
                 case "xfa": await XfaAsync(s); break;
                 case "convert-cmyk": await ConvertCmykAsync(s); break;
                 case "separations": await SeparationsAsync(s); break;
-                case "webdav-upload": await WebDavUploadAsync(s); break;
-                case "webdav-download": await WebDavDownloadAsync(); break;
             }
         }
         catch (Exception ex)
@@ -241,7 +239,6 @@ public partial class MainWindow
             Reason = NullIfEmpty(req.Reason),
             Location = NullIfEmpty(req.Location),
             ContactInfo = NullIfEmpty(req.Contact),
-            TimestampUrl = NullIfEmpty(req.TimestampUrl),
             CertificationLevel = req.CertificationLevel,
             SigningTime = DateTimeOffset.Now,
         };
@@ -250,8 +247,7 @@ public partial class MainWindow
             {
                 var sig = DigitalSignatures.Sign(input, output, identity, options);
                 string extra = sig.CertificationLevel > 0 ? $" with certification level {sig.CertificationLevel}" : "";
-                string ts = sig.TimestampTime is not null ? " (timestamped)" : "";
-                return $"Signed as {identity.DisplayName}{extra}{ts}";
+                return $"Signed as {identity.DisplayName}{extra}";
             },
             "Document signed");
         if (!ok || !_sessions.Contains(s)) return;
@@ -690,64 +686,4 @@ public partial class MainWindow
             "These are single-ink preview plates derived from vector/text colour operators. They are not a colour-managed/ICC separation export.");
     }
 
-    // ------------------------------------------------------------------ WebDAV
-
-    private async Task WebDavUploadAsync(DocumentSession s)
-    {
-        string suggested = string.IsNullOrWhiteSpace(s.FileName) ? "document.pdf" : s.FileName;
-        var req = await ShowOverlayAsync<WebDavDialogRequest?>(Dialogs.BuildWebDavDialog("upload", suggested, r => CloseOverlay(r)));
-        if (req is null || !_sessions.Contains(s)) return;
-        string tmp = ProTempPdf();
-        try
-        {
-            ShowToast("Uploading to WebDAV...", ToastKind.Info);
-            await PdfEngine.Instance.SaveAsync(s.DocumentId, tmp);
-            using var client = new WebDavClient(req.BaseUri, req.User, req.Password);
-            await client.UploadAsync(req.RemotePath, tmp);
-            ShowToast($"Uploaded to {req.RemotePath}");
-        }
-        catch (Exception ex)
-        {
-            await ShowAlertAsync("WebDAV upload failed", FriendlyError(ex));
-        }
-        finally { TryDeleteFile(tmp); }
-    }
-
-    private async Task WebDavDownloadAsync()
-    {
-        var req = await ShowOverlayAsync<WebDavDialogRequest?>(Dialogs.BuildWebDavDialog("download", "", r => CloseOverlay(r)));
-        if (req is null) return;
-        string suggested = Path.GetFileName(req.RemotePath.Replace('\\', '/'));
-        if (string.IsNullOrWhiteSpace(suggested)) suggested = "download.pdf";
-        var save = new SaveFileDialog
-        {
-            Title = "Save downloaded PDF",
-            FileName = suggested,
-            Filter = "PDF documents (*.pdf)|*.pdf|All files (*.*)|*.*",
-            DefaultExt = ".pdf",
-            AddExtension = true,
-            OverwritePrompt = true,
-        };
-        try
-        {
-            var active = _active;
-            if (active is not null) save.InitialDirectory = Path.GetDirectoryName(active.FilePath) ?? "";
-        }
-        catch { }
-        if (save.ShowDialog(this) != true) return;
-        string target = save.FileName;
-        try
-        {
-            ShowToast("Downloading from WebDAV...", ToastKind.Info);
-            using var client = new WebDavClient(req.BaseUri, req.User, req.Password);
-            await client.DownloadAsync(req.RemotePath, target);
-            ShowToast($"Downloaded {Path.GetFileName(target)}");
-        }
-        catch (Exception ex)
-        {
-            await ShowAlertAsync("WebDAV download failed", FriendlyError(ex));
-            return;
-        }
-        await OpenPathAsync(target);
-    }
 }

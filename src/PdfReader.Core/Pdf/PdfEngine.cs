@@ -524,7 +524,9 @@ public sealed class PdfEngine : IAsyncDisposable
         if (outW <= 0 || outH <= 0) return new TileBitmap(cx, cy, 0, 0, Array.Empty<byte>());
         if ((long)outW * outH > 96_000_000L) throw new PdfException("The requested render region is too large.");
 
-        byte[] buf = GC.AllocateUninitializedArray<byte>(outW * outH * 4);
+        byte[] buf;
+        try { buf = GC.AllocateUninitializedArray<byte>(outW * outH * 4); }
+        catch (OutOfMemoryException) { throw new PdfException("There is not enough memory to render this page at the requested size. Lower the zoom level or close other documents."); }
         int flags = (annots ? FPDF_ANNOT : 0) |
                     (forPrint ? FPDF_PRINTING : (FPDF_LCD_TEXT | FPDF_RENDER_LIMITEDIMAGECACHE));
 
@@ -2020,7 +2022,7 @@ public sealed class PdfEngine : IAsyncDisposable
             closed = true;
             try
             {
-                File.Move(source, target, overwrite: true);
+                PdfWriter.MoveIntoPlace(source, target);
             }
             catch (Exception ex)
             {

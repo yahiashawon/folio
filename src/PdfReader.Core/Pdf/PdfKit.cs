@@ -98,9 +98,71 @@ public sealed class PdfRef : PdfObj
 
 public sealed class PdfStream : PdfObj
 {
+    private byte[]? _raw;
+    private readonly PdfFile? _lazyFile;
+    private readonly int _lazyOffset, _lazyLength, _lazyObjNum, _lazyGen;
+    private readonly bool _lazyEncrypted;
+
     public PdfDict Dict { get; }
-    public byte[] Raw { get; set; }
-    public PdfStream(PdfDict dict, byte[] raw) { Dict = dict; Raw = raw; }
+
+    /// <summary>
+    /// The raw (still encoded) stream bytes. For streams parsed from a file the bytes stay on disk until they
+    /// are actually needed, so loading or rewriting a large scanned PDF does not pull every image into memory.
+    /// </summary>
+    public byte[] Raw
+    {
+        get
+        {
+            if (_raw is not null) return _raw;
+            var raw = ReadRawUncached();
+            if (raw.Length != _lazyLength) Dict["Length"] = new PdfNum(raw.Length);
+            _raw = raw;
+            return raw;
+        }
+        set { _raw = value; }
+    }
+
+    /// <summary>
+    /// Reads/decrypts the raw bytes without storing them on the object. Used by the writer so rewriting or
+    /// encrypting a large document keeps at most one stream in memory at a time.
+    /// </summary>
+    internal byte[] ReadRawUncached()
+    {
+        if (_raw is not null) return _raw;
+        if (_lazyFile is null) return Array.Empty<byte>();
+        var raw = _lazyFile.Source.ReadBytes(_lazyOffset, _lazyLength);
+        if (_lazyEncrypted && _lazyFile.Decryptor is not null)
+            raw = _lazyFile.Decryptor(_lazyObjNum, _lazyGen, true, raw);
+        return raw;
+    }
+
+    /// <summary>Length of the raw stream bytes without forcing a lazy stream to load.</summary>
+    public int RawLength => _raw?.Length ?? _lazyLength;
+
+    internal bool CanStreamRaw => _raw is null && _lazyFile is not null && !_lazyEncrypted;
+
+    /// <summary>Copies the raw bytes to an output stream, reading straight from the source file when possible.</summary>
+    internal void CopyRawTo(Stream output)
+    {
+        if (_raw is not null) { output.Write(_raw, 0, _raw.Length); return; }
+        if (_lazyFile is null) return;
+        if (_lazyEncrypted) { var raw = ReadRawUncached(); output.Write(raw, 0, raw.Length); return; }
+        _lazyFile.Source.CopyTo(output, _lazyOffset, _lazyLength);
+    }
+
+    public PdfStream(PdfDict dict, byte[] raw) { Dict = dict; _raw = raw; }
+
+    internal PdfStream(PdfDict dict, PdfFile file, int offset, int length, int objNum, int gen, bool encrypted)
+    {
+        Dict = dict;
+        _lazyFile = file;
+        _lazyOffset = offset;
+        _lazyLength = length;
+        _lazyObjNum = objNum;
+        _lazyGen = gen;
+        _lazyEncrypted = encrypted;
+    }
+
     /// <summary>Decoded stream bytes (Flate, predictors, ASCII filters, RunLength).</summary>
     public byte[] Decode() => PdfFilters.Decode(this);
 }
@@ -333,18 +395,32 @@ public static class PdfFilters
 /// <summary>Lexer/parser for PDF objects and simple content streams.</summary>
 public sealed class PdfParser
 {
-    public byte[] Data { get; }
+    private readonly byte[]? _data;
+    private readonly PdfSource? _source;
     public int Pos { get; set; }
     public Func<PdfRef, PdfObj?>? Resolver { get; set; }
     private readonly int _objNum, _objGen;
     private readonly Func<int, int, bool, byte[], byte[]>? _decryptor;
 
-    public PdfParser(byte[] data, int pos = 0) { Data = data; Pos = pos; }
+    private int Length => _data?.Length ?? _source!.Length;
+
+    public PdfParser(byte[] data, int pos = 0) { _data = data; Pos = pos; }
 
     public PdfParser(byte[] data, int pos, int objNum, int objGen, Func<int, int, bool, byte[], byte[]>? decryptor) : this(data, pos)
     {
         _objNum = objNum; _objGen = objGen; _decryptor = decryptor;
     }
+
+    internal PdfParser(PdfSource source, int pos = 0) { _source = source; Pos = pos; }
+
+    internal PdfParser(PdfSource source, int pos, int objNum, int objGen, Func<int, int, bool, byte[], byte[]>? decryptor) : this(source, pos)
+    {
+        _objNum = objNum; _objGen = objGen; _decryptor = decryptor;
+    }
+
+    private byte At(int i) => _data is not null ? _data[i] : _source![i];
+
+    private byte[] ReadBytes(int start, int count) => _data is not null ? _data.AsSpan(start, count).ToArray() : _source!.ReadBytes(start, count);
 
     private byte[] MaybeDecryptString(byte[] bytes) => _decryptor is null ? bytes : _decryptor(_objNum, _objGen, false, bytes);
 
@@ -354,11 +430,11 @@ public sealed class PdfParser
 
     public void SkipWhitespace()
     {
-        while (Pos < Data.Length)
+        while (Pos < Length)
         {
-            byte b = Data[Pos];
+            byte b = At(Pos);
             if (IsWhitespace(b)) { Pos++; continue; }
-            if (b == '%') { while (Pos < Data.Length && Data[Pos] != 10 && Data[Pos] != 13) Pos++; continue; }
+            if (b == '%') { while (Pos < Length && At(Pos) != 10 && At(Pos) != 13) Pos++; continue; }
             break;
         }
     }
@@ -367,8 +443,8 @@ public sealed class PdfParser
     {
         SkipWhitespace();
         int start = Pos;
-        while (Pos < Data.Length && IsRegular(Data[Pos])) Pos++;
-        return Encoding.ASCII.GetString(Data, start, Pos - start);
+        while (Pos < Length && IsRegular(At(Pos))) Pos++;
+        return Encoding.ASCII.GetString(ReadBytes(start, Pos - start));
     }
 
     /// <summary>Peeks the next token; returns null at end.</summary>
@@ -377,20 +453,20 @@ public sealed class PdfParser
         int save = Pos;
         var tok = ReadKeyword();
         Pos = save;
-        return string.IsNullOrEmpty(tok) ? (Pos < Data.Length ? Data[Pos].ToString() : null) : tok;
+        return string.IsNullOrEmpty(tok) ? (Pos < Length ? At(Pos).ToString() : null) : tok;
     }
 
     public PdfObj? ReadObject(int depth = 0)
     {
         if (depth > 100) throw new PdfException("PDF object nesting is too deep.");
         SkipWhitespace();
-        if (Pos >= Data.Length) return null;
-        byte b = Data[Pos];
+        if (Pos >= Length) return null;
+        byte b = At(Pos);
         if (b == '/') return ReadName();
         if (b == '(') return ReadLiteralString();
         if (b == '<')
         {
-            if (Pos + 1 < Data.Length && Data[Pos + 1] == '<') return ReadDictionaryOrStreamRef(out _);
+            if (Pos + 1 < Length && At(Pos + 1) == '<') return ReadDictionaryOrStreamRef(out _);
             return ReadHexString();
         }
         if (b == '[') return ReadArray();
@@ -403,10 +479,10 @@ public sealed class PdfParser
     {
         Pos++; // slash
         var sb = new StringBuilder();
-        while (Pos < Data.Length && IsRegular(Data[Pos]))
+        while (Pos < Length && IsRegular(At(Pos)))
         {
-            byte c = Data[Pos++];
-            if (c == '#' && Pos + 1 < Data.Length && TryHex(Data[Pos], out int h1) && TryHex(Data[Pos + 1], out int h2)) { sb.Append((char)(h1 * 16 + h2)); Pos += 2; }
+            byte c = At(Pos++);
+            if (c == '#' && Pos + 1 < Length && TryHex(At(Pos), out int h1) && TryHex(At(Pos + 1), out int h2)) { sb.Append((char)(h1 * 16 + h2)); Pos += 2; }
             else sb.Append((char)c);
         }
         return new PdfName(sb.ToString());
@@ -425,13 +501,13 @@ public sealed class PdfParser
         Pos++; // (
         var bytes = new List<byte>();
         int nesting = 1;
-        while (Pos < Data.Length)
+        while (Pos < Length)
         {
-            byte c = Data[Pos++];
+            byte c = At(Pos++);
             if (c == '\\')
             {
-                if (Pos >= Data.Length) break;
-                byte e = Data[Pos++];
+                if (Pos >= Length) break;
+                byte e = At(Pos++);
                 switch (e)
                 {
                     case (byte)'n': bytes.Add(10); break;
@@ -442,13 +518,13 @@ public sealed class PdfParser
                     case (byte)'(': bytes.Add((byte)'('); break;
                     case (byte)')': bytes.Add((byte)')'); break;
                     case (byte)'\\': bytes.Add((byte)'\\'); break;
-                    case 13: if (Pos < Data.Length && Data[Pos] == 10) Pos++; break;
+                    case 13: if (Pos < Length && At(Pos) == 10) Pos++; break;
                     case 10: break;
                     default:
                         if (e >= '0' && e <= '7')
                         {
                             int val = e - '0';
-                            for (int k = 0; k < 2 && Pos < Data.Length && Data[Pos] >= '0' && Data[Pos] <= '7'; k++) val = val * 8 + (Data[Pos++] - '0');
+                            for (int k = 0; k < 2 && Pos < Length && At(Pos) >= '0' && At(Pos) <= '7'; k++) val = val * 8 + (At(Pos++) - '0');
                             bytes.Add((byte)val);
                         }
                         else bytes.Add(e);
@@ -457,7 +533,7 @@ public sealed class PdfParser
             }
             else if (c == '(') { nesting++; bytes.Add(c); }
             else if (c == ')') { nesting--; if (nesting == 0) break; bytes.Add(c); }
-            else if (c == 13) { bytes.Add(10); if (Pos < Data.Length && Data[Pos] == 10) Pos++; }
+            else if (c == 13) { bytes.Add(10); if (Pos < Length && At(Pos) == 10) Pos++; }
             else bytes.Add(c);
         }
         var result = bytes.ToArray();
@@ -468,9 +544,9 @@ public sealed class PdfParser
     {
         Pos++; // <
         var nibbles = new List<byte>();
-        while (Pos < Data.Length)
+        while (Pos < Length)
         {
-            byte c = Data[Pos++];
+            byte c = At(Pos++);
             if (c == '>') break;
             if (IsWhitespace(c)) continue;
             if (TryHex(c, out int v)) nibbles.Add((byte)v);
@@ -488,8 +564,8 @@ public sealed class PdfParser
         while (true)
         {
             SkipWhitespace();
-            if (Pos >= Data.Length) break;
-            if (Data[Pos] == ']') { Pos++; break; }
+            if (Pos >= Length) break;
+            if (At(Pos) == ']') { Pos++; break; }
             int before = Pos;
             var obj = ReadObject();
             if (obj is not null) arr.Add(obj);
@@ -506,9 +582,9 @@ public sealed class PdfParser
         while (true)
         {
             SkipWhitespace();
-            if (Pos + 1 < Data.Length && Data[Pos] == '>' && Data[Pos + 1] == '>') { Pos += 2; break; }
-            if (Pos >= Data.Length) break;
-            if (Data[Pos] != '/') { Pos++; continue; }
+            if (Pos + 1 < Length && At(Pos) == '>' && At(Pos + 1) == '>') { Pos += 2; break; }
+            if (Pos >= Length) break;
+            if (At(Pos) != '/') { Pos++; continue; }
             var name = ReadName().Value;
             var value = ReadObject();
             if (value is not null) dict[name] = value;
@@ -565,9 +641,12 @@ public sealed class PdfParser
 }
 
 /// <summary>An entirely parsed PDF file: trailer, object table and object graph.</summary>
-public sealed class PdfFile
+public sealed class PdfFile : IDisposable
 {
-    public byte[] Data { get; private set; } = Array.Empty<byte>();
+    private readonly PdfSource _source;
+    /// <summary>File length in bytes.</summary>
+    public int Length => _source.Length;
+    internal PdfSource Source => _source;
     public double Version { get; set; } = 1.7;
     public Dictionary<int, PdfObj> Objects { get; } = new();
     public Dictionary<int, int> Generations { get; } = new();
@@ -583,24 +662,49 @@ public sealed class PdfFile
     private readonly Dictionary<int, PdfObj> _cache = new();
     private readonly Dictionary<int, bool> _decryptSkip = new();
 
-    private PdfFile() { }
+    private PdfFile(PdfSource source) { _source = source; }
 
     public static PdfFile Load(string path, string? password = null)
     {
-        using var fs = File.OpenRead(path);
-        using var ms = new MemoryStream();
-        fs.CopyTo(ms);
-        return Load(ms.ToArray(), password);
+        var source = PdfSource.Open(path);
+        try
+        {
+            var file = new PdfFile(source);
+            file.ParseStructure(password);
+            return file;
+        }
+        catch
+        {
+            source.Dispose();
+            throw;
+        }
     }
 
     public static PdfFile Load(byte[] data, string? password = null)
     {
-        var f = new PdfFile { Data = data };
-        f.ParseStructure(password);
-        return f;
+        var file = new PdfFile(PdfSource.FromBytes(data));
+        file.ParseStructure(password);
+        return file;
     }
 
-    public static PdfFile CreateEmpty() { var f = new PdfFile(); f.Objects[1] = new PdfDict().SetName("Type", "Catalog"); f.Trailer["Root"] = new PdfRef(1); return f; }
+    public static PdfFile CreateEmpty() { var f = new PdfFile(PdfSource.FromBytes(Array.Empty<byte>())); f.Objects[1] = new PdfDict().SetName("Type", "Catalog"); f.Trailer["Root"] = new PdfRef(1); return f; }
+
+    public void Dispose() => _source.Dispose();
+
+    /// <summary>Reads any byte range without loading the whole file.</summary>
+    public byte[] ReadBytes(int offset, int count) => _source.ReadBytes(offset, count);
+
+    /// <summary>True when every byte from <paramref name="from"/> to the end of the file is PDF whitespace.</summary>
+    public bool IsWhitespaceToEnd(long from) => _source.IsWhitespaceToEnd(from);
+
+    /// <summary>Offsets of objects that live in the original file, for incremental updates.</summary>
+    public Dictionary<int, long> GetSourceOffsets()
+    {
+        var result = new Dictionary<int, long>();
+        foreach (var kv in _xref)
+            if (kv.Key > 0 && kv.Value.Type == 1) result[kv.Key] = kv.Value.Offset;
+        return result;
+    }
 
     public PdfObj? Resolve(PdfObj? obj)
     {
@@ -623,7 +727,7 @@ public sealed class PdfFile
         {
             if (entry.Type == 1)
             {
-                if (entry.Offset < 0 || entry.Offset >= Data.Length) return null;
+                if (entry.Offset < 0 || entry.Offset >= _source.Length) return null;
                 obj = ParseIndirectObjectAt(entry.Offset, num, entry.Gen);
             }
             else if (entry.Type == 2)
@@ -693,7 +797,7 @@ public sealed class PdfFile
     private void ParseStructure(string? password)
     {
         // Header / version
-        var head = Encoding.ASCII.GetString(Data, 0, Math.Min(Data.Length, 1024));
+        var head = _source.Ascii(0, Math.Min(Length, 1024));
         int vpos = head.IndexOf("%PDF-", StringComparison.Ordinal);
         if (vpos < 0) throw new PdfException("Not a PDF file.");
         var verStr = new string(head.Skip(vpos + 5).TakeWhile(ch => char.IsDigit(ch) || ch == '.').ToArray());
@@ -701,20 +805,20 @@ public sealed class PdfFile
         Version = ver;
 
         // startxref from the tail
-        int tailLen = Math.Min(Data.Length, 4096);
-        string tail = Encoding.ASCII.GetString(Data, Data.Length - tailLen, tailLen);
+        int tailLen = Math.Min(Length, 4096);
+        string tail = _source.Ascii(Length - tailLen, tailLen);
         int sx = tail.LastIndexOf("startxref", StringComparison.Ordinal);
         if (sx < 0) throw new PdfException("The PDF has no startxref pointer.");
         string after = tail.Substring(sx + 9);
         var digits = new string(after.SkipWhile(c => char.IsWhiteSpace(c)).TakeWhile(char.IsDigit).ToArray());
-        if (!int.TryParse(digits, out int xrefOffset) || xrefOffset <= 0 || xrefOffset >= Data.Length)
+        if (!int.TryParse(digits, out int xrefOffset) || xrefOffset <= 0 || xrefOffset >= Length)
             throw new PdfException("The PDF cross-reference table is invalid.");
         LastXrefOffset = xrefOffset;
 
         PdfDict? firstTrailer = null;
         var visited = new HashSet<int>();
         int offset = xrefOffset;
-        while (offset > 0 && offset < Data.Length && visited.Add(offset))
+        while (offset > 0 && offset < Length && visited.Add(offset))
         {
             var (trailer, prev) = ReadXrefSection(offset);
             firstTrailer ??= trailer;
@@ -748,13 +852,13 @@ public sealed class PdfFile
 
     private (PdfDict trailer, int prev) ReadXrefSection(int offset)
     {
-        var p = new PdfParser(Data, offset);
+        var p = new PdfParser(_source, offset);
         p.SkipWhitespace();
         int save = p.Pos;
         string kw = p.ReadKeyword();
         if (kw == "xref")
         {
-            int tpos = IndexOf(Data, "trailer", save + 4);
+            int tpos = _source.IndexOf("trailer", save + 4);
             if (tpos < 0) throw new PdfException("The PDF cross-reference table has no trailer.");
             p.Pos = save + 4;
             while (p.Pos < tpos)
@@ -793,18 +897,6 @@ public sealed class PdfFile
         }
     }
 
-    private static int IndexOf(byte[] data, string needle, int start)
-    {
-        var bytes = Encoding.ASCII.GetBytes(needle);
-        for (int i = Math.Max(0, start); i <= data.Length - bytes.Length; i++)
-        {
-            bool ok = true;
-            for (int j = 0; j < bytes.Length; j++) if (data[i + j] != bytes[j]) { ok = false; break; }
-            if (ok) return i;
-        }
-        return -1;
-    }
-
     private void DecodeXrefStream(PdfStream xs, int objNum)
     {
         var d = xs.Dict;
@@ -841,7 +933,7 @@ public sealed class PdfFile
 
     private PdfObj? ParseIndirectObjectAt(int offset, int expectNum, int expectGen)
     {
-        var p = new PdfParser(Data, offset);
+        var p = new PdfParser(_source, offset);
         int num = -1, gen = 0;
         var obj = ReadIndirectAt(p, null, out num, out gen);
         return obj;
@@ -856,49 +948,46 @@ public sealed class PdfFile
         if (o != "obj") return null;
         bool encrypted = IsEncrypted && objNum != _encryptObjNum;
         // Parse the value with decryption active for this object.
-        var reader = new PdfParser(Data, p.Pos, objNum, objGen, encrypted ? Decryptor : null);
+        var reader = new PdfParser(_source, p.Pos, objNum, objGen, encrypted ? Decryptor : null);
         var value = reader.ReadObject();
         p.Pos = reader.Pos;
         if (value is PdfDict dict)
         {
             int save = p.Pos;
             p.SkipWhitespace();
-            int streamKwStart = p.Pos;
             string kw = p.ReadKeyword();
             if (kw == "stream")
             {
                 // stream data starts after CRLF or LF
-                if (p.Pos < Data.Length && Data[p.Pos] == 13) p.Pos++;
-                if (p.Pos < Data.Length && Data[p.Pos] == 10) p.Pos++;
+                if (p.Pos < Length && _source[p.Pos] == 13) p.Pos++;
+                if (p.Pos < Length && _source[p.Pos] == 10) p.Pos++;
                 int start = p.Pos;
                 int length = -1;
                 var lenObj = dict["Length"];
                 if (lenObj is PdfRef lr) lenObj = GetObject(lr.Num);
                 if (lenObj is PdfNum ln && ln.Value >= 0) length = (int)ln.Value;
                 int end = -1;
-                if (length >= 0 && start + length <= Data.Length)
+                if (length >= 0 && start + length <= Length)
                 {
                     int q = start + length;
-                    while (q < Data.Length && (Data[q] == 13 || Data[q] == 10 || Data[q] == 32)) q++;
-                    if (q + 8 <= Data.Length && Encoding.ASCII.GetString(Data, q, 9) == "endstream") end = start + length;
+                    while (q < Length && (_source[q] == 13 || _source[q] == 10 || _source[q] == 32)) q++;
+                    if (q + 8 <= Length && _source.Ascii(q, 9) == "endstream") end = start + length;
                 }
                 if (end < 0)
                 {
-                    int es = IndexOf(Data, "endstream", start);
-                    if (es < 0) es = Data.Length;
+                    int es = _source.IndexOf("endstream", start);
+                    if (es < 0) es = Length;
                     end = es;
-                    if (end > start && Data[end - 1] == 10) end--;
-                    if (end > start && Data[end - 1] == 13) end--;
+                    if (end > start && _source[end - 1] == 10) end--;
+                    if (end > start && _source[end - 1] == 13) end--;
                 }
                 length = Math.Max(0, end - start);
-                var raw = new byte[length];
-                Buffer.BlockCopy(Data, start, raw, 0, length);
                 // Encryption applies to streams except XRef streams and the Encrypt dictionary.
-                if (encrypted && Decryptor is not null && !(dict["Type"] is PdfName tn && tn.Value == "XRef"))
-                    raw = Decryptor(objNum, objGen, true, raw);
-                dict["Length"] = new PdfNum(raw.Length);
-                p.Pos = Math.Min(Data.Length, end);
-                return new PdfStream(dict, raw);
+                bool encryptedStream = encrypted && Decryptor is not null && !(dict["Type"] is PdfName tn && tn.Value == "XRef");
+                var stream = new PdfStream(dict, this, start, length, objNum, objGen, encryptedStream);
+                dict["Length"] = new PdfNum(length);
+                p.Pos = Math.Min(Length, end);
+                return stream;
             }
             p.Pos = save;
             return value;
@@ -1087,11 +1176,70 @@ public static class PdfWriter
 
     public static void WriteFull(PdfFile file, string path, SecurityOptions? security = null)
     {
-        using var fs = new FileStream(path, FileMode.Create, FileAccess.Write);
-        WriteFull(file, fs, security);
+        var full = Path.GetFullPath(path);
+        var dir = Path.GetDirectoryName(full);
+        if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
+        // Write to a sibling temporary file, then move it into place. This keeps the original intact if the
+        // rewrite fails midway and lets the source file be read lazily even when output == input.
+        string tmp = Path.Combine(dir ?? ".", "." + Path.GetFileName(full) + "." + Guid.NewGuid().ToString("N") + ".folio-tmp");
+        try
+        {
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16))
+                WriteFullCore(file, fs, security);
+            MoveIntoPlace(tmp, full);
+        }
+        catch
+        {
+            try { File.Delete(tmp); } catch { }
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Moves a finished temporary file onto its destination. If another reader still holds the destination open
+    /// with delete sharing (a lazy parser, for example), File.Move's overwrite can be refused on Windows; in that
+    /// case the destination name is freed first and the already-complete temporary is moved in.
+    /// </summary>
+    internal static void MoveIntoPlace(string sourcePath, string destinationPath)
+    {
+        try
+        {
+            File.Move(sourcePath, destinationPath, true);
+            return;
+        }
+        catch (UnauthorizedAccessException) when (File.Exists(destinationPath) && File.Exists(sourcePath))
+        {
+        }
+        catch (IOException) when (File.Exists(destinationPath) && File.Exists(sourcePath))
+        {
+        }
+        File.Delete(destinationPath);
+        File.Move(sourcePath, destinationPath);
     }
 
     public static void WriteFull(PdfFile file, Stream output, SecurityOptions? security = null)
+    {
+        if (output.CanSeek && output.CanWrite)
+        {
+            WriteFullCore(file, output, security);
+            return;
+        }
+        // Non-seekable destination: assemble in a temporary file, then stream it out.
+        string tmp = Path.Combine(Path.GetTempPath(), "folio-" + Guid.NewGuid().ToString("N") + ".pdf");
+        try
+        {
+            using (var fs = new FileStream(tmp, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16))
+                WriteFullCore(file, fs, security);
+            using var read = new FileStream(tmp, FileMode.Open, FileAccess.Read, FileShare.Read);
+            read.CopyTo(output);
+        }
+        finally
+        {
+            try { File.Delete(tmp); } catch { }
+        }
+    }
+
+    private static void WriteFullCore(PdfFile file, Stream ms, SecurityOptions? security)
     {
         file.LoadAllObjects();
         StandardSecurityHandler? encryptor = null;
@@ -1112,7 +1260,8 @@ public static class PdfWriter
         }
         int size = maxNum + 1;
 
-        var ms = new MemoryStream();
+        // Stream straight to the seekable destination; offsets are relative to where this PDF starts.
+        long start = ms.Position;
         void Ascii(string s) { var b = Encoding.ASCII.GetBytes(s); ms.Write(b, 0, b.Length); }
         double ver = encryptor is not null ? Math.Max(file.Version, 1.7) : file.Version;
         Ascii("%PDF-" + ver.ToString("0.0", CultureInfo.InvariantCulture) + "\n");
@@ -1122,7 +1271,7 @@ public static class PdfWriter
         var offsets = new Dictionary<int, long>();
         foreach (int num in numbers)
         {
-            offsets[num] = ms.Position;
+            offsets[num] = ms.Position - start;
             if (num == encryptObjNum && encryptor is not null)
             {
                 Ascii($"{num} 0 obj\n");
@@ -1137,7 +1286,7 @@ public static class PdfWriter
             Ascii("\nendobj\n");
         }
 
-        long xrefPos = ms.Position;
+        long xrefPos = ms.Position - start;
         Ascii($"xref\n0 {size}\n");
         Ascii("0000000000 65535 f \n");
         for (int i = 1; i < size; i++)
@@ -1157,7 +1306,6 @@ public static class PdfWriter
         Ascii("trailer\n");
         WriteObject(ms, trailer, null, 0, 0);
         Ascii($"\nstartxref\n{xrefPos}\n%%EOF\n");
-        ms.Position = 0; ms.CopyTo(output);
     }
 
     internal static void WriteObject(Stream s, PdfObj? obj, StandardSecurityHandler? enc, int objNum, int gen)
@@ -1189,7 +1337,24 @@ public static class PdfWriter
                 }
                 W(">>"); break;
             case PdfStream st:
-                var raw = st.Raw;
+                if (enc is null && st.CanStreamRaw)
+                {
+                    // Copy untouched file-backed streams straight from the source without loading them into memory.
+                    int rawLen = st.RawLength;
+                    var sdict = st.Dict;
+                    if (sdict["Length"] is not PdfNum sln || (int)Math.Round(sln.Value) != rawLen)
+                    {
+                        sdict = new PdfDict();
+                        foreach (var kv in st.Dict.Items) sdict.Items[kv.Key] = kv.Value;
+                        sdict["Length"] = new PdfNum(rawLen);
+                    }
+                    WriteObject(s, sdict, null, objNum, gen);
+                    W("\nstream\n");
+                    st.CopyRawTo(s);
+                    W("\nendstream");
+                    break;
+                }
+                var raw = st.ReadRawUncached();
                 if (enc is not null && objNum != enc.EncryptObjectNumber) raw = enc.Encrypt(objNum, gen, true, raw);
                 // /Length must always describe the bytes actually written (encryption and new streams change it).
                 var sd = st.Dict;

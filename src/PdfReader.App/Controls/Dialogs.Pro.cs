@@ -14,7 +14,7 @@ namespace PdfReader.App.Controls;
 public sealed record ProtectRequest(SecurityOptions Options, string OpenPassword);
 public sealed record DigitalSignRequest(
     bool UseStore, SignatureIdentity? StoreIdentity, string PfxPath, string PfxPassword,
-    string Reason, string Location, string Contact, string TimestampUrl,
+    string Reason, string Location, string Contact,
     bool Visible, int PageIndex, SignatureProfile? AppearanceProfile, int CertificationLevel);
 public sealed record EditTextRequest(PdfRect Rect, string Text, string Original);
 public sealed record ImageDialogRequest(bool Replace, string ResourceName, string? FilePath);
@@ -22,7 +22,6 @@ public sealed record OcrDialogRequest(string? Language, int FirstPage, int LastP
 public sealed record AccessibilityFixRequest(string Language, string Title);
 public sealed record FormJsRequest(string Script, Dictionary<string, string> Fields, string EventName);
 public sealed record XfaDialogRequest(Dictionary<string, string> Values);
-public sealed record WebDavDialogRequest(string BaseUri, string User, string Password, string RemotePath);
 
 public static partial class Dialogs
 {
@@ -218,8 +217,7 @@ public static partial class Dialogs
         root.Children.Add(ProField("Location (optional)", location));
         var contact = ProInput("", false);
         root.Children.Add(ProField("Contact info (optional)", contact));
-        var tsUrl = ProInput("", false);
-        root.Children.Add(ProField("RFC 3161 timestamp authority URL (optional)", tsUrl));
+        root.Children.Add(Hint("Signing runs entirely offline. The signing time is this computer's clock; no timestamp server is contacted.", 4));
 
         // Appearance
         root.Children.Add(SectionHeader("Appearance", 8));
@@ -277,7 +275,7 @@ public static partial class Dialogs
             int level = certify.IsChecked == true ? certLevel : 0;
             submit(new DigitalSignRequest(
                 !usePfx, store, pfx, pfxPwd.Password ?? "",
-                reason.Text.Trim(), location.Text.Trim(), contact.Text.Trim(), tsUrl.Text.Trim(),
+                reason.Text.Trim(), location.Text.Trim(), contact.Text.Trim(),
                 isVisible, pageIndex, profile, level));
         }
         root.Children.Add(ButtonRow(
@@ -292,7 +290,7 @@ public static partial class Dialogs
         root.Children.Add(Title("Digital signature validation"));
         root.Children.Add(Body(signatures.Count == 0
             ? "No digital signatures were found in the saved document."
-            : $"{signatures.Count} signature(s) found. Validation checks the CMS digest, signer signature, certificate chain and any RFC 3161 timestamp."));
+            : $"{signatures.Count} signature(s) found. Validation checks the CMS digest, signer signature, certificate chain, any embedded RFC 3161 timestamp and whole-document coverage. Everything is checked locally and offline."));
 
         var list = new ListBox { Height = 340, Margin = new Thickness(0, 14, 0, 0) }.Style<ListBox>("FlatListBox");
         // A list box of wrapped cards lets long validity details stay readable.
@@ -829,98 +827,6 @@ public static partial class Dialogs
         root.Children.Add(ButtonRow(
             Btn("Cancel", "SecondaryButton", () => submit(null)),
             Btn("Save XFA data", "PrimaryButton", Ok, isDefault: true)));
-        return root;
-    }
-
-    // ------------------------------------------------------------------ WebDAV
-
-    private sealed class WebDavRow
-    {
-        public string Label { get; init; } = "";
-        public string Relative { get; init; } = "";
-        public bool IsCollection { get; init; }
-    }
-
-    public static FrameworkElement BuildWebDavDialog(string mode, string defaultRemotePath, Action<WebDavDialogRequest?> submit)
-    {
-        bool download = string.Equals(mode, "download", StringComparison.OrdinalIgnoreCase);
-        var root = new StackPanel { MinWidth = 580, MaxWidth = 720 };
-        root.Children.Add(Title(download ? "Download from WebDAV" : "Upload to WebDAV"));
-        root.Children.Add(Body(download
-            ? "Connect to any WebDAV server (Nextcloud, ownCloud, Apache mod_dav, IIS, NAS...) and choose a PDF to download."
-            : "Upload the saved current PDF to any WebDAV server. Intermediate folders are created with MKCOL when the server allows it."));
-
-        var url = ProInput("https://");
-        root.Children.Add(ProField("Server / base URL (for example https://server/remote.php/dav/files/me/)", url));
-        var user = ProInput();
-        root.Children.Add(ProField("User name (optional; Basic authentication)", user));
-        var password = ProPassword();
-        root.Children.Add(ProField("Password / app password (optional)", password));
-
-        var folder = ProInput(download ? "" : "");
-        var remote = ProInput(defaultRemotePath);
-        var list = new ListBox { Height = 150, DisplayMemberPath = "Label" }.Style<ListBox>("FlatListBox");
-        var rows = new List<WebDavRow>();
-        WebDavClient? Client() => string.IsNullOrWhiteSpace(url.Text) ? null : new WebDavClient(url.Text.Trim(), user.Text.Trim(), password.Password ?? "");
-
-        if (download)
-        {
-            root.Children.Add(ProField("Remote folder to browse (relative to the base URL; blank for the root)", folder));
-            var connect = Btn("Connect & list folder", "SecondaryButton", () => { });
-            connect.Click += async (_, _) =>
-            {
-                using var client = Client();
-                if (client is null) { ShowError(FindBanner(root)!, "Enter the WebDAV server URL first."); return; }
-                connect.IsEnabled = false;
-                try
-                {
-                    var entries = await client.ListAsync(folder.Text.Trim());
-                    string prefix = folder.Text.Trim().Trim('/');
-                    rows.Clear();
-                    foreach (var e in entries)
-                    {
-                        string rel = (prefix.Length > 0 ? prefix + "/" : "") + e.Name;
-                        if (e.IsCollection) rel += "/";
-                        rows.Add(new WebDavRow { Label = (e.IsCollection ? "[folder] " : "") + e.Name + (e.IsCollection ? "" : $"  ({FormatFileSize(e.Size)})"), Relative = e.IsCollection ? rel : rel.TrimEnd('/'), IsCollection = e.IsCollection });
-                    }
-                    list.ItemsSource = null;
-                    list.ItemsSource = rows;
-                    if (rows.Count == 0) ShowError(FindBanner(root)!, "The folder is empty.");
-                }
-                catch (Exception ex)
-                {
-                    ShowError(FindBanner(root)!, ex.Message);
-                }
-                finally { connect.IsEnabled = true; }
-            };
-            root.Children.Add(connect);
-            root.Children.Add(ProField("Folder contents (select a file, or type a path below)", list));
-            list.SelectionChanged += (_, _) =>
-            {
-                if (list.SelectedItem is WebDavRow { IsCollection: false } row) remote.Text = row.Relative;
-            };
-            root.Children.Add(ProField("Remote PDF path (relative to the base URL)", remote));
-        }
-        else
-        {
-            root.Children.Add(ProField("Remote destination path (relative to the base URL, e.g. folio/report.pdf)", remote));
-        }
-        root.Children.Add(Hint("Credentials are sent only to this server using Basic auth over HTTPS (use an app password). Nothing is stored permanently.", 0));
-        var err = ErrorBanner("Enter the server URL and the remote PDF path.");
-        root.Children.Add(err);
-
-        void Ok()
-        {
-            string u = url.Text.Trim();
-            if (u.Length == 0 || u == "https://") { ShowError(err, "Enter the WebDAV server URL."); url.Focus(); return; }
-            if (!u.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !u.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) u = "https://" + u;
-            string r = remote.Text.Trim().TrimStart('/');
-            if (r.Length == 0 || r.EndsWith('/')) { ShowError(err, "Enter the remote PDF file path (not just a folder)."); remote.Focus(); return; }
-            submit(new WebDavDialogRequest(u, user.Text.Trim(), password.Password ?? "", r));
-        }
-        root.Children.Add(ButtonRow(
-            Btn("Cancel", "SecondaryButton", () => submit(null)),
-            Btn(download ? "Download..." : "Upload", "PrimaryButton", Ok, isDefault: true)));
         return root;
     }
 

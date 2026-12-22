@@ -276,6 +276,7 @@ public partial class MainWindow
     private static string FriendlyError(Exception ex) => ex switch
     {
         PdfException pe when !string.IsNullOrWhiteSpace(pe.Message) => pe.Message,
+        OutOfMemoryException => "Folio ran out of memory while processing this document. Close other documents or applications and try again - the file itself is unchanged.",
         UnauthorizedAccessException => "Access was denied. Check the file's permissions or choose another location.",
         IOException io when !string.IsNullOrWhiteSpace(io.Message) => io.Message,
         _ => string.IsNullOrWhiteSpace(ex.Message) ? "An unexpected problem occurred." : ex.Message,

@@ -7,6 +7,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.1.0] - 2026-12-22
+
+Offline-only toolkit and large-document robustness.
+
+### Added
+
+- **Large-PDF handling** - the built-in PDF toolkit now opens files through a lazy, paged random-access source (`PdfSource`) instead of copying the whole file into a `byte[]`; streams are parsed as lightweight references and read from disk only when a tool needs them. Full rewrites, encryption and incremental signatures stream straight from disk to disk (temporary sibling file, then replace), signature validation hashes byte ranges in 1 MB chunks, and rewrites/encryption no longer keep every stream in memory. PDFs above 2 GB are rejected by the toolkit with a clear message.
+- **Safer rendering and errors** - render buffers that cannot be allocated produce a clear "too large" message, out-of-memory errors are reported in the UI with the original file left intact, and the save pipeline replaces files that other readers still hold open with delete sharing.
+- **Large-document tests** - two new xUnit tests (50 in total) rewrite, sign, validate and encrypt a PDF carrying a 48 MB embedded stream byte-for-byte, and build, load, rewrite and open a 4,000-page PDF through PDFium.
+
+### Changed
+
+- **Fully offline** - Folio makes no network calls of any kind: no WebDAV, no timestamp authority requests, no telemetry, accounts or cloud storage. Digital signing uses a PFX/P12 file or Windows certificate store key and the local clock; validation still checks any RFC 3161 timestamp token already embedded in a signature, entirely offline.
+
+### Removed
+
+- WebDAV menu entries, dialogs, `WebDavClient` and its tests.
+- Online RFC 3161 timestamp authority settings (`TimestampUrl`, user, password), the TSA HTTP request and the TSA URL field in the signing dialog.
+
 ## [2.0.0] - 2026-12-22
 
 Pro toolkit: document security, cryptographic signatures, content editing, OCR, preflight and accessibility, compare, forms, prepress and WebDAV, built on a new in-house PDF toolkit.
@@ -120,7 +139,8 @@ First public release.
 - Per-user installer (no administrator rights required) shipping a single self-contained `Folio.exe`, Start Menu shortcut, optional desktop shortcut, optional `.pdf` association, MIT license page, and a clean uninstaller.
 - Open-source project infrastructure: MIT License, contributor and security guides, CI workflow, and a tag-driven release workflow that builds the installer, `Folio.exe`, and SHA-256 checksums.
 
-[Unreleased]: https://github.com/yahiashawon/folio/compare/v2.0.0...HEAD
+[Unreleased]: https://github.com/yahiashawon/folio/compare/v2.1.0...HEAD
+[2.1.0]: https://github.com/yahiashawon/folio/releases/tag/v2.1.0
 [2.0.0]: https://github.com/yahiashawon/folio/releases/tag/v2.0.0
 [1.2.0]: https://github.com/yahiashawon/folio/releases/tag/v1.2.0
 [1.1.0]: https://github.com/yahiashawon/folio/releases/tag/v1.1.0

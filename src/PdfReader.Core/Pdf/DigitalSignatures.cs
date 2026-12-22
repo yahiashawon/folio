@@ -1,6 +1,4 @@
 using System.Globalization;
-using System.Net.Http;
-using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
@@ -91,10 +89,6 @@ public sealed class SignOptions
     public string? ContactInfo { get; set; }
     /// <summary>0 = ordinary approval signature; 1/2/3 = certification signature with DocMDP P=1 (no changes), 2 (form fill + signatures), 3 (annotations).</summary>
     public int CertificationLevel { get; set; }
-    /// <summary>RFC 3161 timestamp authority URL (optional). The TSA response token is embedded as a signature-time-stamp unsigned attribute.</summary>
-    public string? TimestampUrl { get; set; }
-    public string? TimestampUser { get; set; }
-    public string? TimestampPassword { get; set; }
     public string? FieldName { get; set; }
     public DateTimeOffset? SigningTime { get; set; }
 }
@@ -135,10 +129,24 @@ public sealed class SignatureInfo
     public SignatureValidity RawValidity { get; set; }
 }
 
+/// <summary>Presents the signed byte ranges of a PDF as CMS content without loading them into memory.</summary>
+internal sealed class PdfRangeContent : CmsTypedData
+{
+    private readonly PdfSource _source;
+    private readonly long _b, _c, _d;
+    public PdfRangeContent(PdfSource source, long b, long c, long d) { _source = source; _b = b; _c = c; _d = d; }
+    public void Write(Stream outStream)
+    {
+        _source.CopyTo(outStream, 0, checked((int)_b));
+        _source.CopyTo(outStream, checked((int)_c), checked((int)(_d - _c)));
+    }
+    public DerObjectIdentifier ContentType => CmsObjectIdentifiers.Data;
+    public object GetContent() => null!;
+}
+
 public static class DigitalSignatures
 {
     private const int ContentsBytes = 16384;
-    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
 
     // ------------------------------------------------------------------ signing
 
@@ -279,96 +287,126 @@ public static class DigitalSignatures
         // --- incremental bytes with fixed-width ByteRange/Contents tokens
         const string byteRangeToken = "[0 0000000000 0000000000 0000000000]";
         string contentsToken = "<" + new string('0', ContentsBytes * 2) + ">";
-        // custom serialization so tokens are literal (the placeholders are valid PDF syntax).
-        var ms = new MemoryStream();
-        var baseBytes = File.ReadAllBytes(inputPath);
-        ms.Write(baseBytes, 0, baseBytes.Length);
-        if (baseBytes.Length > 0 && baseBytes[^1] != 10 && baseBytes[^1] != 13) ms.WriteByte(10);
-        var offsets = new Dictionary<int, long>();
-        foreach (var kv in objects)
-        {
-            offsets[kv.Key] = ms.Position;
-            var head = Encoding.ASCII.GetBytes($"{kv.Key} 0 obj\n");
-            ms.Write(head, 0, head.Length);
-            if (kv.Key == sigRef.Num)
-            {
-                WriteSigWithTokens(ms, sig, byteRangeToken, contentsToken);
-            }
-            else
-            {
-                PdfWriter.WriteObject(ms, kv.Value, null, kv.Key, 0);
-            }
-            var tail = Encoding.ASCII.GetBytes("\nendobj\n");
-            ms.Write(tail, 0, tail.Length);
-        }
-        long xrefPos = ms.Position;
-        int size = Math.Max(next, offsets.Keys.Max() + 1);
-        // Xref: one subsection for every object, newest entries included.
-        var xb = new StringBuilder();
-        xb.Append($"xref\n0 {size}\n0000000000 65535 f \n");
-        // Objects from the original file keep their existing offsets; new/modified objects use the incremental offsets.
-        var origXref = ReadOriginalOffsets(file);
-        for (int i = 1; i < size; i++)
-        {
-            if (offsets.TryGetValue(i, out var off)) xb.Append($"{off:0000000000} 00000 n \n");
-            else if (origXref.TryGetValue(i, out var ooff)) xb.Append($"{ooff:0000000000} 00000 n \n");
-            else xb.Append("0000000000 65535 f \n");
-        }
-        var trailer = new PdfDict();
-        trailer["Size"] = new PdfNum(size);
-        trailer["Root"] = rootRef;
-        if (file.Trailer["Info"] is { } infoRef) trailer["Info"] = infoRef;
-        if (file.Trailer["ID"] is { } idObj)
-        {
-            // Second element of the file identifier is updated for the signed revision (ISO 32000 14.4).
-            var idArr = new PdfArray();
-            if (idObj is PdfArray ia && ia.Count > 0)
-            {
-                idArr.Add(ia[0]);
-                idArr.Add(new PdfStr(SHA256.HashData(Encoding.ASCII.GetBytes(now.UtcTicks.ToString(CultureInfo.InvariantCulture) + fieldName))[..16], true));
-            }
-            trailer["ID"] = idArr.Count > 0 ? idArr : idObj;
-        }
-        trailer["Prev"] = new PdfNum(file.LastXrefOffset);
-        xb.Append("trailer\n");
-        var trms = new MemoryStream();
-        PdfWriter.WriteObject(trms, trailer, null, 0, 0);
-        xb.Append(Encoding.Latin1.GetString(trms.ToArray()));
-        xb.Append($"\nstartxref\n{xrefPos}\n%%EOF\n");
-        var xbBytes = Encoding.Latin1.GetBytes(xb.ToString());
-        ms.Write(xbBytes, 0, xbBytes.Length);
-
-        var final = ms.ToArray();
-        // Locate the placeholder tokens in the incremental part.
-        int sigObjPos = (int)offsets[sigRef.Num];
-        int brIdx = FindAscii(final, byteRangeToken, sigObjPos);
-        int ctIdx = FindAscii(final, contentsToken, sigObjPos);
-        if (brIdx < 0 || ctIdx < 0) throw new PdfException("Internal error: signature placeholder not found.");
-        int b = ctIdx;                 // signed bytes [0, b) end right before '<'
-        int c = ctIdx + contentsToken.Length; // resume after '>'
-        int d = final.Length;
-        // Fill ByteRange with right-aligned decimal numbers padded by spaces (fixed width 10).
-        string br = "[0 " + b.ToString(CultureInfo.InvariantCulture).PadLeft(10) + " " + c.ToString(CultureInfo.InvariantCulture).PadLeft(10) + " " + d.ToString(CultureInfo.InvariantCulture).PadLeft(10) + "]";
-        if (br.Length != byteRangeToken.Length) throw new PdfException("The document is too large for a 10-digit signature byte range offset.");
-        Encoding.ASCII.GetBytes(br).CopyTo(final, brIdx);
-
-        // Hash signed bytes and create the CMS detached signature.
-        byte[] contentHash;
-        using (var sha = SHA256.Create())
-        {
-            sha.TransformBlock(final, 0, b, null, 0);
-            sha.TransformBlock(final, c, d - c, null, 0);
-            sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
-            contentHash = sha.Hash!;
-        }
-        byte[] cms = BuildCms(identity, now, contentHash, final, b, c, d, options);
-        if (cms.Length > ContentsBytes) throw new PdfException("The signature is too large for the placeholder; use a shorter certificate chain or no timestamp.");
-        string hex = Convert.ToHexString(cms) + new string('0', (ContentsBytes - cms.Length) * 2);
-        Encoding.ASCII.GetBytes(hex).CopyTo(final, ctIdx + 1);
-
-        var dir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+        var fullOut = Path.GetFullPath(outputPath);
+        var dir = Path.GetDirectoryName(fullOut);
         if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-        File.WriteAllBytes(outputPath, final);
+        string tmpOut = fullOut + "." + Guid.NewGuid().ToString("N") + ".folio-tmp";
+        byte[] contentHash;
+        try
+        {
+            // Stream the original bytes and the appended revision straight into a file, never materialising the PDF.
+            using (var fs = new FileStream(tmpOut, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None, 1 << 16))
+            {
+                file.Source.CopyTo(fs, 0, file.Length);
+                if (file.Length > 0 && file.Source[file.Length - 1] != 10 && file.Source[file.Length - 1] != 13) fs.WriteByte(10);
+                var offsets = new Dictionary<int, long>();
+                long brPos = -1, ctPos = -1;
+                foreach (var kv in objects)
+                {
+                    offsets[kv.Key] = fs.Position;
+                    var head = Encoding.ASCII.GetBytes($"{kv.Key} 0 obj\n");
+                    fs.Write(head, 0, head.Length);
+                    if (kv.Key == sigRef.Num)
+                    {
+                        long objStart = fs.Position;
+                        WriteSigWithTokens(fs, sig, byteRangeToken, contentsToken, out long brRel, out long ctRel);
+                        brPos = objStart + brRel;
+                        ctPos = objStart + ctRel;
+                    }
+                    else
+                    {
+                        PdfWriter.WriteObject(fs, kv.Value, null, kv.Key, 0);
+                    }
+                    var tail = Encoding.ASCII.GetBytes("\nendobj\n");
+                    fs.Write(tail, 0, tail.Length);
+                }
+                long xrefPos = fs.Position;
+                int size = Math.Max(next, offsets.Keys.Max() + 1);
+                // Xref: only the added/changed objects are listed; everything else resolves through /Prev, which
+                // also works when the original file uses cross-reference streams or object streams.
+                var changedObjects = offsets.Keys.OrderBy(n => n).ToList();
+                var xb = new StringBuilder();
+                xb.Append("xref\n0 1\n0000000000 65535 f \n");
+                for (int k = 0; k < changedObjects.Count; )
+                {
+                    int start = changedObjects[k], end = start;
+                    while (k + 1 < changedObjects.Count && changedObjects[k + 1] == end + 1) { k++; end = changedObjects[k]; }
+                    xb.Append($"{start} {end - start + 1}\n");
+                    for (int n = start; n <= end; n++) xb.Append($"{offsets[n]:0000000000} 00000 n \n");
+                    k++;
+                }
+                var trailer = new PdfDict();
+                trailer["Size"] = new PdfNum(size);
+                trailer["Root"] = rootRef;
+                if (file.Trailer["Info"] is { } infoRef) trailer["Info"] = infoRef;
+                if (file.Trailer["ID"] is { } idObj)
+                {
+                    // Second element of the file identifier is updated for the signed revision (ISO 32000 14.4).
+                    var idArr = new PdfArray();
+                    if (idObj is PdfArray ia && ia.Count > 0)
+                    {
+                        idArr.Add(ia[0]);
+                        idArr.Add(new PdfStr(SHA256.HashData(Encoding.ASCII.GetBytes(now.UtcTicks.ToString(CultureInfo.InvariantCulture) + fieldName))[..16], true));
+                    }
+                    trailer["ID"] = idArr.Count > 0 ? idArr : idObj;
+                }
+                trailer["Prev"] = new PdfNum(file.LastXrefOffset);
+                xb.Append("trailer\n");
+                var trms = new MemoryStream();
+                PdfWriter.WriteObject(trms, trailer, null, 0, 0);
+                xb.Append(Encoding.Latin1.GetString(trms.ToArray()));
+                xb.Append($"\nstartxref\n{xrefPos}\n%%EOF\n");
+                var xbBytes = Encoding.Latin1.GetBytes(xb.ToString());
+                fs.Write(xbBytes, 0, xbBytes.Length);
+
+                // Locate the placeholder tokens in the incremental part.
+                int b = checked((int)ctPos);            // signed bytes [0, b) end right before '<'
+                int c = b + contentsToken.Length;       // resume after '>'
+                int d = checked((int)fs.Position);
+                if (brPos < 0 || ctPos < 0) throw new PdfException("Internal error: signature placeholder not found.");
+                // Fill ByteRange with right-aligned decimal numbers padded by spaces (fixed width 10).
+                string br = "[0 " + b.ToString(CultureInfo.InvariantCulture).PadLeft(10) + " " + c.ToString(CultureInfo.InvariantCulture).PadLeft(10) + " " + d.ToString(CultureInfo.InvariantCulture).PadLeft(10) + "]";
+                if (br.Length != byteRangeToken.Length) throw new PdfException("The document is too large for a 10-digit signature byte range offset.");
+                fs.Position = brPos;
+                fs.Write(Encoding.ASCII.GetBytes(br));
+
+                // Hash the signed byte ranges straight from the finished output file (the appended objects are part of [0,b)).
+                fs.Flush();
+                fs.Position = 0;
+                using (var sha = SHA256.Create())
+                {
+                    var buf = new byte[1 << 20];
+                    void HashRange(long start, long len)
+                    {
+                        fs.Position = start;
+                        long rem = len;
+                        while (rem > 0)
+                        {
+                            int got = fs.Read(buf, 0, (int)Math.Min(buf.Length, rem));
+                            if (got <= 0) break;
+                            sha.TransformBlock(buf, 0, got, null, 0);
+                            rem -= got;
+                        }
+                    }
+                    HashRange(0, b);
+                    HashRange(c, d - c);
+                    sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    contentHash = sha.Hash!;
+                }
+                byte[] cms = BuildCms(identity, now, contentHash, options);
+                if (cms.Length > ContentsBytes) throw new PdfException("The signature is too large for the placeholder; use a shorter certificate chain.");
+                string hex = Convert.ToHexString(cms) + new string('0', (ContentsBytes - cms.Length) * 2);
+                fs.Position = ctPos + 1;
+                fs.Write(Encoding.ASCII.GetBytes(hex));
+                fs.Flush();
+            }
+            PdfWriter.MoveIntoPlace(tmpOut, fullOut);
+        }
+        catch
+        {
+            try { File.Delete(tmpOut); } catch { }
+            throw;
+        }
         try
         {
             var check = Validate(outputPath);
@@ -385,84 +423,34 @@ public static class DigitalSignatures
 #pragma warning restore CS0618
     }
 
-    private static void WriteSigWithTokens(Stream ms, PdfDict sig, string byteRangeToken, string contentsToken)
+    private static void WriteSigWithTokens(Stream ms, PdfDict sig, string byteRangeToken, string contentsToken, out long byteRangePos, out long contentsPos)
     {
-        // Serialize the signature dictionary manually so the ByteRange and Contents placeholders stay literal.
-        var sb = new StringBuilder("<<");
+        // Serialize the signature dictionary manually so the ByteRange and Contents placeholders stay literal,
+        // recording where each placeholder lands relative to the start of the dictionary.
+        long start = ms.Position;
+        byteRangePos = contentsPos = -1;
+        void W(string text) { var b = Encoding.Latin1.GetBytes(text); ms.Write(b, 0, b.Length); }
+        W("<<");
         bool first = true;
         foreach (var kv in sig.Items)
         {
-            if (!first) sb.Append(' '); first = false;
-            sb.Append('/').Append(PdfWriter.EscapeName(kv.Key)).Append(' ');
-            if (kv.Key == "ByteRange") sb.Append(byteRangeToken);
-            else if (kv.Key == "Contents") sb.Append(contentsToken);
+            if (!first) W(" "); first = false;
+            W("/" + PdfWriter.EscapeName(kv.Key) + " ");
+            if (kv.Key == "ByteRange") { byteRangePos = ms.Position - start; W(byteRangeToken); }
+            else if (kv.Key == "Contents") { contentsPos = ms.Position - start; W(contentsToken); }
             else
             {
                 var tmp = new MemoryStream();
                 PdfWriter.WriteObject(tmp, kv.Value, null, 0, 0);
-                sb.Append(Encoding.Latin1.GetString(tmp.ToArray()));
+                var bytes = tmp.ToArray();
+                ms.Write(bytes, 0, bytes.Length);
             }
         }
-        sb.Append(">>");
-        var bytes = Encoding.Latin1.GetBytes(sb.ToString());
-        ms.Write(bytes, 0, bytes.Length);
+        W(">>");
+        if (byteRangePos < 0 || contentsPos < 0) throw new PdfException("Internal error: signature placeholders missing.");
     }
 
-    private static Dictionary<int, long> ReadOriginalOffsets(PdfFile file)
-    {
-        var result = new Dictionary<int, long>();
-        // Re-scan the original xref offsets from the source bytes so the incremental xref can still reference untouched objects.
-        try
-        {
-            var data = file.Data;
-            var ascii = Encoding.Latin1.GetString(data);
-            int sx = ascii.LastIndexOf("startxref", StringComparison.Ordinal);
-            if (sx < 0) return result;
-            string tail = ascii.Substring(sx + 9).TrimStart();
-            int nl = tail.IndexOfAny(new[] { '\r', '\n' });
-            if (!int.TryParse(nl >= 0 ? tail[..nl] : tail, out int xo)) return result;
-            var visited = new HashSet<int>();
-            while (xo > 0 && xo < data.Length && visited.Add(xo))
-            {
-                if (ascii.AsSpan(xo).StartsWith("xref"))
-                {
-                    int ti = ascii.IndexOf("trailer", xo, StringComparison.Ordinal);
-                    if (ti < 0) break;
-                    var p = new PdfParser(data, xo + 4);
-                    while (p.Pos < ti)
-                    {
-                        p.SkipWhitespace();
-                        if (p.Pos >= ti) break;
-                        string a = p.ReadKeyword(), b = p.ReadKeyword();
-                        if (!int.TryParse(a, out int start) || !int.TryParse(b, out int count)) break;
-                        for (int i = 0; i < count; i++)
-                        {
-                            string off = p.ReadKeyword(), gen = p.ReadKeyword(), kind = p.ReadKeyword();
-                            long.TryParse(off, out long o);
-                            if (!int.TryParse(gen, out int g)) g = 0;
-                            if (kind == "n" && start + i > 0 && !result.ContainsKey(start + i)) result[start + i] = o;
-                        }
-                    }
-                    var tp = new PdfParser(data, ti + 7);
-                    if (tp.ReadObject() is PdfDict td && td["Prev"] is PdfNum pn) { xo = (int)pn.Value; continue; }
-                    break;
-                }
-                else
-                {
-                    var p = new PdfParser(data, xo);
-                    p.ReadKeyword(); p.ReadKeyword(); p.ReadKeyword();
-                    if (p.ReadObject() is not PdfDict xd || xd["Type"] is not PdfName xt || xt.Value != "XRef") break;
-                    var xstream = new PdfStream(xd, Array.Empty<byte>()); // offsets for xref-stream files are resolved via the parser below
-                    // Fall back to the parsed file: GetObject-derived offsets are not tracked, so mark unavailable; a full rewrite is not required for PDFium-written files (classic xref).
-                    break;
-                }
-            }
-        }
-        catch { }
-        return result;
-    }
-
-    private static byte[] BuildCms(SignatureIdentity identity, DateTimeOffset time, byte[] contentHash, byte[] pdf, int b, int c, int d, SignOptions options)
+    private static byte[] BuildCms(SignatureIdentity identity, DateTimeOffset time, byte[] contentHash, SignOptions options)
     {
         var cert = identity.Certificate;
         var bcCert = new X509CertificateParser().ReadCertificate(cert.RawData);
@@ -495,19 +483,8 @@ public static class DigitalSignatures
         }
         else throw new PdfException("The certificate's private key type is not supported (use RSA or ECDSA).");
 
-        // Optional RFC 3161 timestamp over the signature value.
-        Asn1Set? unsignedAttrs = null;
-        if (!string.IsNullOrWhiteSpace(options.TimestampUrl))
-        {
-            var token = RequestTimestamp(options.TimestampUrl!, signature, options.TimestampUser, options.TimestampPassword);
-            var tokenCi = BcContentInfo.GetInstance(Asn1Object.FromByteArray(token.GetEncoded()));
-            var tsAttr = new BcAttribute(new DerObjectIdentifier("1.2.840.113549.1.9.16.2.14"), new DerSet(tokenCi));
-            unsignedAttrs = new DerSet(tsAttr);
-        }
-
         var sid = new SignerIdentifier(new Org.BouncyCastle.Asn1.Cms.IssuerAndSerialNumber(bcCert.IssuerDN, new DerInteger(bcCert.SerialNumber)));
-        var signerInfo = new BcSignerInfo(sid, digestAlg, signedAttrs, sigAlg, new DerOctetString(signature), unsignedAttrs!);
-        if (unsignedAttrs is null) signerInfo = new BcSignerInfo(sid, digestAlg, signedAttrs, sigAlg, new DerOctetString(signature), null);
+        var signerInfo = new BcSignerInfo(sid, digestAlg, signedAttrs, sigAlg, new DerOctetString(signature), null);
 
         var certs = new Asn1EncodableVector { bcCert.CertificateStructure };
         try
@@ -533,29 +510,6 @@ public static class DigitalSignatures
         return new BcContentInfo(CmsObjectIdentifiers.SignedData, signedData).GetDerEncoded();
     }
 
-    public static TimeStampToken RequestTimestamp(string url, byte[] signature, string? user = null, string? password = null)
-    {
-        var hash = SHA256.HashData(signature);
-        var gen = new TimeStampRequestGenerator();
-        gen.SetCertReq(true);
-        var req = gen.Generate(TspAlgorithms.Sha256, hash);
-        using var msg = new HttpRequestMessage(HttpMethod.Post, url);
-        msg.Content = new ByteArrayContent(req.GetEncoded());
-        msg.Content.Headers.ContentType = new MediaTypeHeaderValue("application/timestamp-query");
-        if (!string.IsNullOrEmpty(user))
-        {
-            var token = Convert.ToBase64String(Encoding.UTF8.GetBytes((user ?? "") + ":" + (password ?? "")));
-            msg.Headers.Authorization = new AuthenticationHeaderValue("Basic", token);
-        }
-        using var resp = Http.Send(msg);
-        if (!resp.IsSuccessStatusCode) throw new PdfException($"The timestamp authority returned HTTP {(int)resp.StatusCode}.");
-        var bytes = resp.Content.ReadAsByteArrayAsync().GetAwaiter().GetResult();
-        var tsResp = new TimeStampResponse(bytes);
-        tsResp.Validate(req);
-        if (tsResp.TimeStampToken is null) throw new PdfException("The timestamp authority did not return a timestamp token.");
-        return tsResp.TimeStampToken;
-    }
-
     // ------------------------------------------------------------------ validation
 
     /// <summary>Validates every signature found in the PDF (integrity, signer, trust chain, optional timestamp and DocMDP level).</summary>
@@ -565,6 +519,7 @@ public static class DigitalSignatures
         PdfFile file;
         try { file = PdfFile.Load(path, password); }
         catch { return results; }
+        using var fileScope = file;
         file.LoadAllObjects();
         // Object number of each signature dict → field/widget info.
         var sigNums = new Dictionary<int, int>();
@@ -646,23 +601,40 @@ public static class DigitalSignatures
                     info.Validity = SignatureValidity.Unsupported; info.Summary = "Unsupported signature format (no byte range)."; results.Add(info); continue;
                 }
                 long a = (long)((PdfNum)br[0]).Value, b = (long)((PdfNum)br[1]).Value, c = (long)((PdfNum)br[2]).Value, d = (long)((PdfNum)br[3]).Value;
-                var data = file.Data;
-                if (a != 0 || b < 0 || c < b || d < c || d > data.Length)
+                if (a != 0 || b < 0 || c < b || d < c || d > file.Length)
                 {
                     info.Validity = SignatureValidity.Invalid; info.Summary = "The signature byte range is invalid."; results.Add(info); continue;
                 }
-                info.CoversWholeDocument = d >= data.Length || data.Skip((int)d).All(x => x is 9 or 10 or 13 or 32);
+                info.CoversWholeDocument = d >= file.Length || file.IsWhitespaceToEnd(d);
                 var contents = (sig["Contents"] as PdfStr)?.Bytes ?? Array.Empty<byte>();
                 // Trim zero padding.
                 int clen = contents.Length; while (clen > 0 && contents[clen - 1] == 0) clen--;
                 var cmsBytes = contents[..clen];
-                var signedContent = new byte[b + (d - c)];
-                Buffer.BlockCopy(data, 0, signedContent, 0, (int)b);
-                Buffer.BlockCopy(data, (int)c, signedContent, (int)b, (int)(d - c));
-                var contentHash = SHA256.HashData(signedContent);
+                // Hash the signed ranges straight from the file, without copying them into a buffer.
+                byte[] contentHash;
+                using (var sha = SHA256.Create())
+                {
+                    var hashBuf = new byte[1 << 20];
+                    void HashRange(long start, long len)
+                    {
+                        long pos = start, rem = len;
+                        while (rem > 0)
+                        {
+                            int want = (int)Math.Min(hashBuf.Length, rem);
+                            int got = file.Source.Read(pos, hashBuf.AsSpan(0, want));
+                            if (got <= 0) break;
+                            sha.TransformBlock(hashBuf, 0, got, null, 0);
+                            pos += got; rem -= got;
+                        }
+                    }
+                    HashRange(0, b);
+                    HashRange(c, d - c);
+                    sha.TransformFinalBlock(Array.Empty<byte>(), 0, 0);
+                    contentHash = sha.Hash!;
+                }
 
                 CmsSignedData cms;
-                try { cms = new CmsSignedData(new CmsProcessableByteArray(signedContent), cmsBytes); }
+                try { cms = new CmsSignedData((CmsTypedData)new PdfRangeContent(file.Source, b, c, d), cmsBytes); }
                 catch (Exception ex)
                 {
                     info.Validity = SignatureValidity.Invalid; info.Error = ex.Message;
